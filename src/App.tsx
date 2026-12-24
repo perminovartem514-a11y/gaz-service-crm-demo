@@ -2,13 +2,18 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Booking,
   CalendarView,
+  ClientRecord,
+  CrmState,
   END_HOUR,
   NavTab,
   POSTS,
   START_HOUR,
   STATUSES,
   STATUS_MAP,
+  ServiceItem,
   StatusId,
+  WarehouseItem,
+  WorkOrder,
   addDays,
   formatDateISO,
   formatDayTitle,
@@ -16,9 +21,19 @@ import {
   formatMonthTitle,
   formatWeekTitle,
   getWeekStart,
+  makeId,
   parseDateISO,
+  parseTimeToMin,
 } from './types';
-import { buildDemoBookings } from './demoData';
+import { buildDemoState } from './demoData';
+import {
+  applyStockAdjustment,
+  applyStockReceipt,
+  applyWorkOrderStockDelta,
+  revertWorkOrderStock,
+} from './logic/inventory';
+import { mergeServices } from './logic/linking';
+import { loadStateFromStorage, saveStateToStorage } from './logic/storage';
 import {
   CalendarIcon,
   ClientsIcon,
@@ -32,9 +47,13 @@ import {
   WarehouseIcon,
 } from './components/Icons';
 import { BookingModal } from './components/BookingModal';
-import { OtherTabs } from './components/OtherTabs';
+import { WorkOrderModal } from './components/WorkOrderModal';
+import { WarehouseTab } from './components/WarehouseTab';
+import { ServicesTab } from './components/ServicesTab';
+import { ReportsTab } from './components/ReportsTab';
+import { ClientsTab, OrdersTab, StaffTab } from './components/OrdersClientsStaffTabs';
+import { BackupModal } from './components/BackupModal';
 
-const STORAGE_KEY = 'gaz_service_crm_demo_v1';
 const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
 const TOTAL_MINS = (END_HOUR - START_HOUR) * 60;
 const WEEKDAYS_SHORT = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС'];
@@ -49,25 +68,12 @@ const NAV_ITEMS: { id: NavTab; label: string; icon: React.FC<{ active?: boolean 
   { id: 'reports', label: 'Отчёты', icon: ReportsIcon },
 ];
 
-function loadInitialBookings(): Booking[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return buildDemoBookings();
-}
-
 function getMonthGrid(anchorISO: string): { date: string; inMonth: boolean; dayNum: number }[] {
   const d = parseDateISO(anchorISO);
   const year = d.getFullYear();
   const month = d.getMonth();
   const first = new Date(year, month, 1);
-  const startOffset = (first.getDay() + 6) % 7; // Monday = 0
+  const startOffset = (first.getDay() + 6) % 7;
   const gridStart = new Date(year, month, 1 - startOffset);
   const cells: { date: string; inMonth: boolean; dayNum: number }[] = [];
   for (let i = 0; i < 42; i++) {
@@ -89,7 +95,7 @@ interface FreeSlot {
 function computeFreeSlots(dayBookings: Booking[]): FreeSlot[] {
   const sorted = [...dayBookings].sort((a, b) => a.startMin - b.startMin);
   const slots: FreeSlot[] = [];
-  let cursor = 9 * 60; // show free gaps starting from 09:00 or between bookings
+  let cursor = 9 * 60;
   if (sorted.length === 0) {
     return [
       { startMin: 9 * 60, endMin: 12 * 60 },
@@ -113,14 +119,22 @@ function computeFreeSlots(dayBookings: Booking[]): FreeSlot[] {
   return slots;
 }
 
+function nextOrderNumber(orders: WorkOrder[]): string {
+  const maxNum = orders.reduce((m, o) => {
+    const n = parseInt(o.number.replace(/\D/g, ''), 10);
+    return Number.isFinite(n) ? Math.max(m, n) : m;
+  }, 40004);
+  return String(maxNum + 1);
+}
+
 export const App: React.FC = () => {
   const todayISO = useMemo(() => formatDateISO(new Date()), []);
-  const [bookings, setBookings] = useState<Booking[]>(loadInitialBookings);
+  const [crm, setCrm] = useState<CrmState>(() => loadStateFromStorage(buildDemoState));
   const [activeTab, setActiveTab] = useState<NavTab>('calendar');
   const [view, setView] = useState<CalendarView>('day');
   const [currentDate, setCurrentDate] = useState<string>(todayISO);
   const [search, setSearch] = useState('');
-  const [postFilter, setPostFilter] = useState<number>(0); // 0 = all
+  const [postFilter, setPostFilter] = useState<number>(0);
   const [statusFilter, setStatusFilter] = useState<StatusId | 'all'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -131,10 +145,17 @@ export const App: React.FC = () => {
   // Toast notification
   const [toast, setToast] = useState<string | null>(null);
 
-  // Modal state
+  // Booking Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [modalInitial, setModalInitial] = useState<Partial<Booking>>({});
+
+  // WorkOrder Modal state
+  const [woModalOpen, setWoModalOpen] = useState(false);
+  const [editingWorkOrder, setEditingWorkOrder] = useState<WorkOrder | null>(null);
+
+  // Backup Modal state
+  const [backupOpen, setBackupOpen] = useState(false);
 
   // Current time clock
   const [nowMin, setNowMin] = useState<number>(() => {
@@ -151,21 +172,18 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(bookings));
-    } catch {
-      // ignore
-    }
-  }, [bookings]);
+    saveStateToStorage(crm);
+  }, [crm]);
 
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 3200);
   };
 
-  // Filtered bookings across whole dataset (for «Показано: N» and all views)
+  const bookings = crm.bookings;
+
   const filteredBookings = useMemo(() => {
     const q = search.trim().toLowerCase();
     return bookings.filter((b) => {
@@ -226,55 +244,352 @@ export const App: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handleSaveBooking = (data: Omit<Booking, 'id' | 'orderNumber'>, existingId?: string) => {
-    if (existingId) {
-      setBookings((prev) =>
-        prev.map((b) => (b.id === existingId ? { ...b, ...data } : b))
-      );
-      showToast('Запись обновлена');
-    } else {
-      const nextNum = 104 + bookings.length;
-      const newBooking: Booking = {
-        ...data,
-        id: `b-${Date.now()}`,
-        orderNumber: `ЗН-0${nextNum}`,
-      };
-      setBookings((prev) => [...prev, newBooking]);
-      showToast(`Создана запись ${newBooking.orderNumber} (${newBooking.vehicle})`);
-    }
-    setModalOpen(false);
+  const openNewWorkOrder = (preset?: Partial<WorkOrder>) => {
+    const num = nextOrderNumber(crm.workOrders);
+    const wo: WorkOrder = {
+      id: makeId('wo'),
+      number: num,
+      status: 'booked',
+      startDateTime: `${currentDate}T10:00`,
+      endDateTime: `${currentDate}T12:00`,
+      complexity: '',
+      postId: (postFilter || 1) as 1 | 2 | 3,
+      clientName: '',
+      clientPhone: '',
+      vehicleModel: '',
+      vehiclePlate: '',
+      vehicleVin: '',
+      mileage: 0,
+      serviceDiscountPct: 0,
+      productDiscountPct: 0,
+      paidAmount: 0,
+      services: [],
+      products: [],
+      recommendations: [],
+      tasks: [],
+      comment: '',
+      deductedItems: {},
+      ...preset,
+    };
+    setEditingWorkOrder(wo);
+    setWoModalOpen(true);
   };
 
-  const handleQuickStatus = (id: string, status: StatusId) => {
-    setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status } : b)));
-    showToast(`Статус изменён: ${STATUS_MAP[status].label}`);
+  const openWorkOrderFromBooking = (b: Booking) => {
+    setModalOpen(false);
+    const existing = b.workOrderId
+      ? crm.workOrders.find((w) => w.id === b.workOrderId)
+      : crm.workOrders.find((w) => w.bookingId === b.id);
+    if (existing) {
+      setEditingWorkOrder(existing);
+      setWoModalOpen(true);
+      return;
+    }
+    // Convert booking into a new linked WorkOrder
+    openNewWorkOrder({
+      number: b.orderNumber || nextOrderNumber(crm.workOrders),
+      bookingId: b.id,
+      status: b.status,
+      startDateTime: `${b.date}T${formatMin(b.startMin)}`,
+      endDateTime: `${b.date}T${formatMin(b.endMin)}`,
+      postId: b.postId,
+      clientName: b.client,
+      clientPhone: b.phone,
+      vehicleModel: b.vehicle,
+      vehiclePlate: b.plate,
+      comment: b.work + (b.notes ? ` — ${b.notes}` : ''),
+    });
+  };
+
+  const handleSaveWorkOrder = (draft: WorkOrder) => {
+    setCrm((prev) => {
+      const existing = prev.workOrders.find((w) => w.id === draft.id);
+      const prevDeducted = existing?.deductedItems ?? {};
+      const deltaRes = applyWorkOrderStockDelta(prev.warehouse, prevDeducted, draft);
+
+      const savedOrder: WorkOrder = {
+        ...draft,
+        deductedItems: deltaRes.deductedItems,
+      };
+
+      const nextWorkOrders = existing
+        ? prev.workOrders.map((w) => (w.id === savedOrder.id ? savedOrder : w))
+        : [savedOrder, ...prev.workOrders];
+
+      // Sync linked calendar booking if present, or create one if none
+      const startDate = savedOrder.startDateTime.slice(0, 10) || todayISO;
+      const startMin = parseTimeToMin(savedOrder.startDateTime.slice(11, 16) || '10:00');
+      const endMin = Math.max(
+        startMin + 60,
+        parseTimeToMin(savedOrder.endDateTime.slice(11, 16) || '12:00')
+      );
+      const post = POSTS.find((p) => p.id === savedOrder.postId) ?? POSTS[0];
+      const workTitle =
+        savedOrder.services.map((s) => s.name).join(', ') ||
+        savedOrder.comment ||
+        'Заказ-наряд';
+
+      let nextBookings = prev.bookings;
+      const linkedIdx = prev.bookings.findIndex(
+        (b) => b.id === savedOrder.bookingId || b.workOrderId === savedOrder.id
+      );
+
+      if (linkedIdx >= 0) {
+        nextBookings = prev.bookings.map((b, i) =>
+          i === linkedIdx
+            ? {
+                ...b,
+                orderNumber: savedOrder.number,
+                workOrderId: savedOrder.id,
+                postId: savedOrder.postId,
+                date: startDate,
+                startMin,
+                endMin,
+                vehicle: savedOrder.vehicleModel || b.vehicle,
+                plate: savedOrder.vehiclePlate || b.plate,
+                client: savedOrder.clientName || b.client,
+                phone: savedOrder.clientPhone || b.phone,
+                work: workTitle,
+                status: savedOrder.status,
+                master: post.master,
+              }
+            : b
+        );
+      } else {
+        const newBk: Booking = {
+          id: savedOrder.bookingId ?? makeId('bk'),
+          orderNumber: savedOrder.number,
+          workOrderId: savedOrder.id,
+          postId: savedOrder.postId,
+          date: startDate,
+          startMin,
+          endMin,
+          vehicle: savedOrder.vehicleModel || 'Автомобиль ГАЗ',
+          plate: savedOrder.vehiclePlate || 'Б/Н',
+          client: savedOrder.clientName || 'Клиент',
+          phone: savedOrder.clientPhone || '',
+          work: workTitle,
+          status: savedOrder.status,
+          master: post.master,
+        };
+        savedOrder.bookingId = newBk.id;
+        nextBookings = [...prev.bookings, newBk];
+      }
+
+      if (deltaRes.changes.length > 0) {
+        showToast(
+          `Наряд №${savedOrder.number} сохранён · склад обновлён (${deltaRes.changes.length} поз.)`
+        );
+      } else {
+        showToast(`Наряд №${savedOrder.number} сохранён`);
+      }
+
+      return {
+        ...prev,
+        warehouse: deltaRes.warehouse,
+        workOrders: nextWorkOrders,
+        bookings: nextBookings,
+      };
+    });
+    setWoModalOpen(false);
+    setEditingWorkOrder(null);
+  };
+
+  const handleDeleteWorkOrder = (orderId: string) => {
+    setCrm((prev) => {
+      const target = prev.workOrders.find((w) => w.id === orderId);
+      if (!target) return prev;
+      const restoredWarehouse = revertWorkOrderStock(prev.warehouse, target);
+      return {
+        ...prev,
+        warehouse: restoredWarehouse,
+        workOrders: prev.workOrders.filter((w) => w.id !== orderId),
+        bookings: prev.bookings.filter(
+          (b) => b.workOrderId !== orderId && b.id !== target.bookingId
+        ),
+      };
+    });
+    setWoModalOpen(false);
+    setEditingWorkOrder(null);
+    showToast('Заказ-наряд удалён, списанные товары возвращены на склад');
+  };
+
+  const handleSaveBooking = (data: Omit<Booking, 'id'> & { id?: string }) => {
+    setCrm((prev) => {
+      if (data.id) {
+        return {
+          ...prev,
+          bookings: prev.bookings.map((b) => (b.id === data.id ? { ...b, ...data, id: b.id } : b)),
+        };
+      }
+      const newBooking: Booking = {
+        ...data,
+        id: makeId('bk'),
+      };
+      return {
+        ...prev,
+        bookings: [...prev.bookings, newBooking],
+      };
+    });
+    setModalOpen(false);
+    showToast(data.id ? 'Запись обновлена' : `Создана запись №${data.orderNumber}`);
   };
 
   const handleDeleteBooking = (id: string) => {
-    setBookings((prev) => prev.filter((b) => b.id !== id));
+    setCrm((prev) => ({
+      ...prev,
+      bookings: prev.bookings.filter((b) => b.id !== id),
+    }));
     setModalOpen(false);
     showToast('Запись удалена');
   };
 
+  // Warehouse handlers
+  const handleSaveWarehouseItem = (item: WarehouseItem, isNew: boolean) => {
+    setCrm((prev) => ({
+      ...prev,
+      warehouse: isNew
+        ? [item, ...prev.warehouse]
+        : prev.warehouse.map((w) => (w.id === item.id ? item : w)),
+    }));
+    showToast(isNew ? `Добавлен товар «${item.name}»` : `Товар «${item.name}» обновлён`);
+  };
+
+  const handleDeleteWarehouseItem = (itemId: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      warehouse: prev.warehouse.filter((w) => w.id !== itemId),
+    }));
+    showToast('Позиция удалена со склада');
+  };
+
+  const handleAddReceipt = (input: {
+    itemId: string;
+    qty: number;
+    purchasePrice: number;
+    supplier: string;
+    comment: string;
+  }) => {
+    setCrm((prev) => {
+      const res = applyStockReceipt(prev.warehouse, prev.receipts, input);
+      if (!res.receipt) return prev;
+      showToast(`Оприходовано +${res.receipt.qty} («${res.receipt.itemName}»)`);
+      return { ...prev, warehouse: res.warehouse, receipts: res.receipts };
+    });
+  };
+
+  const handleAddAdjustment = (input: { itemId: string; newQty: number; reason: string }) => {
+    setCrm((prev) => {
+      const res = applyStockAdjustment(prev.warehouse, prev.adjustments, input);
+      if (!res.adjustment) return prev;
+      showToast(`Остаток «${res.adjustment.itemName}» скорректирован до ${res.adjustment.newQty}`);
+      return { ...prev, warehouse: res.warehouse, adjustments: res.adjustments };
+    });
+  };
+
+  const handleCreateSupplierOrder = (item: WarehouseItem, qty: number, supplier: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      supplierOrders: [
+        {
+          id: makeId('so'),
+          date: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          itemId: item.id,
+          itemName: item.name,
+          oem: item.oem,
+          unit: item.unit,
+          qty,
+          purchasePrice: item.purchasePrice,
+          supplier,
+          status: 'ordered',
+        },
+        ...prev.supplierOrders,
+      ],
+    }));
+    showToast(`Создан заказ поставщику: ${item.name} (${qty} ${item.unit})`);
+  };
+
+  const handleReceiveSupplierOrder = (orderId: string) => {
+    setCrm((prev) => {
+      const so = prev.supplierOrders.find((x) => x.id === orderId);
+      if (!so || so.status === 'received') return prev;
+      const rcpt = applyStockReceipt(prev.warehouse, prev.receipts, {
+        itemId: so.itemId,
+        qty: so.qty,
+        purchasePrice: so.purchasePrice,
+        supplier: so.supplier,
+        comment: `Приёмка по заказу поставщику`,
+      });
+      showToast(`Принято на склад: ${so.itemName} (+${so.qty} ${so.unit})`);
+      return {
+        ...prev,
+        warehouse: rcpt.warehouse,
+        receipts: rcpt.receipts,
+        supplierOrders: prev.supplierOrders.map((x) =>
+          x.id === orderId ? { ...x, status: 'received' } : x
+        ),
+      };
+    });
+  };
+
+  // Service handlers
+  const handleSaveService = (svc: ServiceItem, isNew: boolean) => {
+    setCrm((prev) => ({
+      ...prev,
+      services: isNew
+        ? [svc, ...prev.services]
+        : prev.services.map((s) => (s.id === svc.id ? svc : s)),
+    }));
+    showToast(isNew ? `Добавлена услуга «${svc.name}»` : `Услуга «${svc.name}» сохранена`);
+  };
+
+  const handleDeleteService = (serviceId: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      services: prev.services.filter((s) => s.id !== serviceId),
+    }));
+    showToast('Услуга удалена');
+  };
+
+  const handleMergeServices = (sourceId: string, targetId: string) => {
+    setCrm((prev) => {
+      const merged = mergeServices(prev.services, prev.workOrders, sourceId, targetId);
+      return { ...prev, services: merged.services, workOrders: merged.workOrders };
+    });
+    showToast('Услуги объединены, все связи перенесены');
+  };
+
+  // Client handler
+  const handleAddClient = (client: ClientRecord) => {
+    setCrm((prev) => ({
+      ...prev,
+      clients: [client, ...prev.clients],
+    }));
+    showToast(`Клиент «${client.name}» добавлен`);
+  };
+
   const handleResetDemo = () => {
-    const fresh = buildDemoBookings(todayISO);
-    setBookings(fresh);
+    const fresh = buildDemoState();
+    setCrm(fresh);
     setCurrentDate(todayISO);
     setSearch('');
     setPostFilter(0);
     setStatusFilter('all');
-    localStorage.removeItem(STORAGE_KEY);
-    showToast('Демо-данные сброшены');
+    showToast('Демо-данные сброшены к эталонному набору');
   };
 
   // Drag & Drop handlers on Desktop Day Grid
   const handleDropOnCell = (postId: 1 | 2 | 3, slotStartMin: number) => {
     if (!draggingId) return;
-    setBookings((prev) =>
-      prev.map((b) => {
+    setCrm((prev) => ({
+      ...prev,
+      bookings: prev.bookings.map((b) => {
         if (b.id !== draggingId) return b;
         const duration = Math.max(30, b.endMin - b.startMin);
-        const clampedStart = Math.max(START_HOUR * 60, Math.min(END_HOUR * 60 - duration, slotStartMin));
+        const clampedStart = Math.max(
+          START_HOUR * 60,
+          Math.min(END_HOUR * 60 - duration, slotStartMin)
+        );
         const newEnd = clampedStart + duration;
         showToast(`Перенесено: Пост №${postId}, ${formatMin(clampedStart)}–${formatMin(newEnd)}`);
         return {
@@ -285,8 +600,8 @@ export const App: React.FC = () => {
           endMin: newEnd,
           master: POSTS.find((p) => p.id === postId)?.master || b.master,
         };
-      })
-    );
+      }),
+    }));
     setDraggingId(null);
     setDragOverKey(null);
   };
@@ -298,25 +613,22 @@ export const App: React.FC = () => {
       ? formatWeekTitle(currentDate)
       : formatMonthTitle(currentDate);
 
-  // Current time line position in Day Grid
   const showNowLine =
     currentDate === todayISO && nowMin >= START_HOUR * 60 && nowMin <= END_HOUR * 60;
   const nowLinePct = ((nowMin - START_HOUR * 60) / TOTAL_MINS) * 100;
 
-  // Week days
   const weekStartISO = getWeekStart(currentDate);
   const weekDates = useMemo(
     () => Array.from({ length: 7 }, (_, i) => addDays(weekStartISO, i)),
     [weekStartISO]
   );
 
-  // Month grid
   const monthCells = useMemo(() => getMonthGrid(currentDate), [currentDate]);
 
   return (
     <div className="app-shell">
       {/* Top Dark Header */}
-      <header className="topbar">
+      <header className="topbar no-print">
         <div className="topbar-left">
           <button
             type="button"
@@ -344,6 +656,20 @@ export const App: React.FC = () => {
               </button>
             ))}
           </nav>
+        </div>
+
+        <div className="topbar-right">
+          <span className="local-mode-pill" title="Работает локально в браузере без зависимости от интернета">
+            <span className="local-dot" />
+            Локальный режим · данные на устройстве
+          </span>
+          <button
+            type="button"
+            className="topbar-backup-btn"
+            onClick={() => setBackupOpen(true)}
+          >
+            Данные и бэкап
+          </button>
         </div>
       </header>
 
@@ -376,6 +702,16 @@ export const App: React.FC = () => {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                className="drawer-item"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setBackupOpen(true);
+                }}
+              >
+                <span>Данные и бэкап (JSON)</span>
+              </button>
             </div>
           </div>
         </div>
@@ -383,7 +719,7 @@ export const App: React.FC = () => {
 
       <div className="app-body">
         {/* Desktop Left Sidebar */}
-        <aside className="sidebar" aria-label="Боковая панель">
+        <aside className="sidebar no-print" aria-label="Боковая панель">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -403,15 +739,80 @@ export const App: React.FC = () => {
 
         {/* Main Content */}
         <main className="main-content">
-          {activeTab !== 'calendar' ? (
-            <OtherTabs
-              tab={activeTab}
-              bookings={bookings}
-              onEditBooking={openEdit}
-              onQuickStatus={handleQuickStatus}
-              onCreateNew={() => openCreate()}
+          {activeTab === 'orders' && (
+            <OrdersTab
+              workOrders={crm.workOrders}
+              onCreateWorkOrder={() => openNewWorkOrder()}
+              onOpenWorkOrder={(wo) => {
+                setEditingWorkOrder(wo);
+                setWoModalOpen(true);
+              }}
             />
-          ) : (
+          )}
+
+          {activeTab === 'warehouse' && (
+            <WarehouseTab
+              warehouse={crm.warehouse}
+              workOrders={crm.workOrders}
+              receipts={crm.receipts}
+              adjustments={crm.adjustments}
+              supplierOrders={crm.supplierOrders}
+              onSaveItem={handleSaveWarehouseItem}
+              onDeleteItem={handleDeleteWarehouseItem}
+              onAddReceipt={handleAddReceipt}
+              onAddAdjustment={handleAddAdjustment}
+              onCreateSupplierOrder={handleCreateSupplierOrder}
+              onReceiveSupplierOrder={handleReceiveSupplierOrder}
+            />
+          )}
+
+          {activeTab === 'services' && (
+            <ServicesTab
+              services={crm.services}
+              warehouse={crm.warehouse}
+              onSaveService={handleSaveService}
+              onDeleteService={handleDeleteService}
+              onMergeServices={handleMergeServices}
+            />
+          )}
+
+          {activeTab === 'clients' && (
+            <ClientsTab
+              clients={crm.clients}
+              workOrders={crm.workOrders}
+              onAddClient={handleAddClient}
+              onCreateWorkOrderForClient={(c, v) =>
+                openNewWorkOrder({
+                  clientId: c.id,
+                  clientName: c.name,
+                  clientPhone: c.phone,
+                  vehicleId: v.id,
+                  vehicleModel: v.model,
+                  vehiclePlate: v.plate,
+                  vehicleVin: v.vin,
+                  mileage: v.mileage,
+                })
+              }
+            />
+          )}
+
+          {activeTab === 'staff' && (
+            <StaffTab staff={crm.staff} workOrders={crm.workOrders} />
+          )}
+
+          {activeTab === 'reports' && (
+            <ReportsTab
+              warehouse={crm.warehouse}
+              workOrders={crm.workOrders}
+              onOpenWorkOrder={(wo) => {
+                setEditingWorkOrder(wo);
+                setWoModalOpen(true);
+              }}
+              onCreateSupplierOrder={handleCreateSupplierOrder}
+            />
+          )}
+
+          {activeTab === 'calendar' && (
             <div className="calendar-page">
               {/* Row 1: Date nav & View Switcher */}
               <div className="toolbar-row1">
@@ -432,11 +833,13 @@ export const App: React.FC = () => {
                 <h1 className="date-title">{dateTitle}</h1>
 
                 <div className="view-switcher">
-                  {([
-                    { id: 'day', label: 'День' },
-                    { id: 'week', label: 'Неделя' },
-                    { id: 'month', label: 'Месяц' },
-                  ] as const).map((v) => (
+                  {(
+                    [
+                      { id: 'day', label: 'День' },
+                      { id: 'week', label: 'Неделя' },
+                      { id: 'month', label: 'Месяц' },
+                    ] as const
+                  ).map((v) => (
                     <button
                       key={v.id}
                       type="button"
@@ -473,7 +876,6 @@ export const App: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Desktop post dropdown */}
                   <select
                     className="post-select desktop-only"
                     value={postFilter}
@@ -488,7 +890,6 @@ export const App: React.FC = () => {
                     ))}
                   </select>
 
-                  {/* Mobile status dropdown */}
                   <select
                     className="status-select mobile-only"
                     value={statusFilter}
@@ -505,14 +906,23 @@ export const App: React.FC = () => {
                 </div>
 
                 <div className="actions-right">
-                  <button type="button" className="btn-primary" onClick={() => openCreate()}>
-                    + Новая запись
+                  <button
+                    type="button"
+                    className="btn-success"
+                    onClick={() => openNewWorkOrder()}
+                  >
+                    + Заказ-наряд
                   </button>
-                  <button type="button" className="btn-outline" onClick={handleResetDemo}>
-                    Сбросить демо
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => openCreate()}
+                  >
+                    + Запись на пост
                   </button>
                 </div>
               </div>
+
 
               {/* Mobile Post Filter Tabs */}
               <div className="mobile-post-tabs mobile-only">
@@ -908,19 +1318,48 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      {/* Booking Modal */}
+      {/* Quick Booking Modal */}
       <BookingModal
         open={modalOpen}
         mode={modalMode}
         initial={modalInitial}
         onClose={() => setModalOpen(false)}
         onSave={handleSaveBooking}
-        onQuickStatus={handleQuickStatus}
         onDelete={handleDeleteBooking}
+        onOpenWorkOrder={openWorkOrderFromBooking}
+      />
+
+      {/* Full Relational Work Order Modal */}
+      <WorkOrderModal
+        open={woModalOpen}
+        initialOrder={editingWorkOrder}
+        warehouse={crm.warehouse}
+        services={crm.services}
+        clients={crm.clients}
+        staff={crm.staff}
+        onClose={() => {
+          setWoModalOpen(false);
+          setEditingWorkOrder(null);
+        }}
+        onSave={handleSaveWorkOrder}
+        onDelete={handleDeleteWorkOrder}
+        onQuickCreateClient={handleAddClient}
+      />
+
+      {/* Backup & Local Storage Modal */}
+      <BackupModal
+        open={backupOpen}
+        state={crm}
+        onClose={() => setBackupOpen(false)}
+        onRestore={(restored) => {
+          setCrm(restored);
+          showToast('База CRM восстановлена из резервной копии JSON');
+        }}
+        onResetDemo={handleResetDemo}
       />
 
       {/* Toast */}
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast no-print">{toast}</div>}
     </div>
   );
 };
