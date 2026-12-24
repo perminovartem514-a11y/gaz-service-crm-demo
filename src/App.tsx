@@ -37,6 +37,9 @@ import { loadStateFromStorage, saveStateToStorage } from './logic/storage';
 import {
   CalendarIcon,
   ClientsIcon,
+  PlusIcon,
+  ReceiptIcon,
+  AdjustIcon,
   MenuIcon,
   OrdersIcon,
   ReportsIcon,
@@ -58,14 +61,35 @@ const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR
 const TOTAL_MINS = (END_HOUR - START_HOUR) * 60;
 const WEEKDAYS_SHORT = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС'];
 
-const NAV_ITEMS: { id: NavTab; label: string; icon: React.FC<{ active?: boolean }> }[] = [
-  { id: 'calendar', label: 'Календарь', icon: CalendarIcon },
-  { id: 'orders', label: 'Заказ-наряды', icon: OrdersIcon },
-  { id: 'warehouse', label: 'Склад', icon: WarehouseIcon },
-  { id: 'services', label: 'Услуги', icon: ServicesIcon },
-  { id: 'clients', label: 'Клиенты', icon: ClientsIcon },
-  { id: 'staff', label: 'Сотрудники', icon: StaffIcon },
-  { id: 'reports', label: 'Отчёты', icon: ReportsIcon },
+const TOP_NAV_ITEMS: { id: NavTab; label: string }[] = [
+  { id: 'orders', label: 'Заказ-наряды' },
+  { id: 'warehouse', label: 'Товары' },
+  { id: 'services', label: 'Услуги' },
+  { id: 'staff', label: 'Сотрудники' },
+  { id: 'clients', label: 'Контрагенты' },
+  { id: 'reports', label: 'Отчёты' },
+];
+
+type WhSubTab = 'stock' | 'receipts' | 'adjustments' | 'supplier_orders';
+
+type SidebarItem = {
+  key: string;
+  label: string;
+  icon: React.FC<{ active?: boolean }>;
+  tab: NavTab;
+  whSub?: WhSubTab;
+  action?: 'new-order';
+};
+
+const SIDEBAR_ITEMS: SidebarItem[] = [
+  { key: 'calendar', label: 'Календарь', icon: CalendarIcon, tab: 'calendar' },
+  { key: 'new-order', label: '+ Наряд', icon: PlusIcon, tab: 'orders', action: 'new-order' },
+  { key: 'receipt', label: 'Приход', icon: ReceiptIcon, tab: 'warehouse', whSub: 'receipts' },
+  { key: 'adjust', label: 'Коррекция', icon: AdjustIcon, tab: 'warehouse', whSub: 'adjustments' },
+  { key: 'warehouse', label: 'Товары', icon: WarehouseIcon, tab: 'warehouse', whSub: 'stock' },
+  { key: 'services', label: 'Услуги', icon: ServicesIcon, tab: 'services' },
+  { key: 'clients', label: 'Клиенты', icon: ClientsIcon, tab: 'clients' },
+  { key: 'reports', label: 'Отчёты', icon: ReportsIcon, tab: 'reports' },
 ];
 
 function getMonthGrid(anchorISO: string): { date: string; inMonth: boolean; dayNum: number }[] {
@@ -137,6 +161,8 @@ export const App: React.FC = () => {
   const [postFilter, setPostFilter] = useState<number>(0);
   const [statusFilter, setStatusFilter] = useState<StatusId | 'all'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [warehouseSub, setWarehouseSub] = useState<WhSubTab>('stock');
+  const [warehouseSubSeq, setWarehouseSubSeq] = useState(0);
 
   // Drag & drop state
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -224,6 +250,31 @@ export const App: React.FC = () => {
   };
 
   const goToday = () => setCurrentDate(todayISO);
+
+  const openWarehouseSub = (sub: WhSubTab) => {
+    setWarehouseSub(sub);
+    setWarehouseSubSeq((n) => n + 1);
+    setActiveTab('warehouse');
+  };
+
+  const handleSidebar = (item: SidebarItem) => {
+    if (item.action === 'new-order') {
+      openNewWorkOrder();
+      return;
+    }
+    if (item.whSub) {
+      openWarehouseSub(item.whSub);
+      return;
+    }
+    setActiveTab(item.tab);
+  };
+
+  const isSidebarActive = (item: SidebarItem) => {
+    if (item.action) return false;
+    if (item.tab !== activeTab) return false;
+    if (item.whSub) return warehouseSub === item.whSub;
+    return true;
+  };
 
   const openCreate = (preset?: Partial<Booking>) => {
     setModalMode('create');
@@ -645,7 +696,7 @@ export const App: React.FC = () => {
             <span className="brand-name">ГАЗ-Сервис №1</span>
           </div>
           <nav className="topbar-nav" aria-label="Основное меню">
-            {NAV_ITEMS.map((item) => (
+            {TOP_NAV_ITEMS.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -661,7 +712,7 @@ export const App: React.FC = () => {
         <div className="topbar-right">
           <span className="local-mode-pill" title="Работает локально в браузере без зависимости от интернета">
             <span className="local-dot" />
-            Локальный режим · данные на устройстве
+            Локальный режим
           </span>
           <button
             type="button"
@@ -684,21 +735,32 @@ export const App: React.FC = () => {
               </button>
             </div>
             <div className="mobile-drawer-links">
-              {NAV_ITEMS.map((item) => {
+              <button
+                type="button"
+                className={`drawer-item ${activeTab === 'orders' ? 'active' : ''}`}
+                onClick={() => {
+                  setActiveTab('orders');
+                  setMobileMenuOpen(false);
+                }}
+              >
+                <OrdersIcon active={activeTab === 'orders'} />
+                <span>Заказ-наряды</span>
+              </button>
+              {SIDEBAR_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const active = activeTab === item.id;
+                const active = isSidebarActive(item);
                 return (
                   <button
-                    key={item.id}
+                    key={item.key}
                     type="button"
                     className={`drawer-item ${active ? 'active' : ''}`}
                     onClick={() => {
-                      setActiveTab(item.id);
+                      handleSidebar(item);
                       setMobileMenuOpen(false);
                     }}
                   >
                     <Icon active={active} />
-                    <span>{item.label}</span>
+                    <span>{item.label === '+ Наряд' ? '+ Заказ-наряд' : item.label}</span>
                   </button>
                 );
               })}
@@ -720,15 +782,15 @@ export const App: React.FC = () => {
       <div className="app-body">
         {/* Desktop Left Sidebar */}
         <aside className="sidebar no-print" aria-label="Боковая панель">
-          {NAV_ITEMS.map((item) => {
+          {SIDEBAR_ITEMS.map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = isSidebarActive(item);
             return (
               <button
-                key={item.id}
+                key={item.key}
                 type="button"
                 className={`sidebar-item ${active ? 'active' : ''}`}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => handleSidebar(item)}
               >
                 <Icon active={active} />
                 <span>{item.label}</span>
@@ -743,6 +805,7 @@ export const App: React.FC = () => {
             <OrdersTab
               workOrders={crm.workOrders}
               onCreateWorkOrder={() => openNewWorkOrder()}
+              onDeleteWorkOrder={(wo) => handleDeleteWorkOrder(wo.id)}
               onOpenWorkOrder={(wo) => {
                 setEditingWorkOrder(wo);
                 setWoModalOpen(true);
@@ -752,6 +815,9 @@ export const App: React.FC = () => {
 
           {activeTab === 'warehouse' && (
             <WarehouseTab
+              requestedSubTab={warehouseSub}
+              subTabSeq={warehouseSubSeq}
+              onSubTabChange={setWarehouseSub}
               warehouse={crm.warehouse}
               workOrders={crm.workOrders}
               receipts={crm.receipts}
@@ -994,7 +1060,7 @@ export const App: React.FC = () => {
                         <div className="post-col-head">Посты</div>
                         <div className="hours-head-track">
                           {HOURS.map((h) => (
-                            <div key={h} className="hour-head-cell">
+                            <div key={h} className={`hour-head-cell ${h < 9 || h >= 22 ? 'off-hours' : ''}`}>
                               {h}
                             </div>
                           ))}
@@ -1025,7 +1091,7 @@ export const App: React.FC = () => {
                                       return (
                                         <div
                                           key={key}
-                                          className={`half-cell ${half === 0 ? 'hour-start' : ''} ${
+                                          className={`half-cell ${half === 0 ? 'hour-start' : ''} ${h < 9 || h >= 22 ? 'off-hours' : ''} ${
                                             dragOverKey === key ? 'drag-over' : ''
                                           }`}
                                           title={`Создать запись на ${post.name} в ${formatMin(slotMin)}`}
