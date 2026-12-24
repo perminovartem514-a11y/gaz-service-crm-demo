@@ -8,17 +8,14 @@ import {
 } from '../types';
 import { clampNonNegative, roundMoney, roundQty } from './math';
 
-export const DEDUCTING_STATUSES: ReadonlySet<StatusId> = new Set<StatusId>([
-  'in_progress',
-  'parts_pending',
+export const NON_DEDUCTING_STATUSES: ReadonlySet<StatusId> = new Set<StatusId>([
+  'preliminary',
   'engine_prelim',
-  'ready',
-  'closed',
-  'warranty',
+  'booked',
 ]);
 
 export function shouldDeductStock(status: StatusId): boolean {
-  return DEDUCTING_STATUSES.has(status);
+  return !NON_DEDUCTING_STATUSES.has(status);
 }
 
 export function getTargetDeductionMap(order: WorkOrder): Record<string, number> {
@@ -27,6 +24,7 @@ export function getTargetDeductionMap(order: WorkOrder): Record<string, number> 
   }
   const map: Record<string, number> = {};
   for (const line of order.products) {
+    if (line.stockGroup === 'order' || line.stockGroup === 'client') continue;
     const qty = roundQty(clampNonNegative(line.qty));
     if (!line.itemId || qty <= 0) continue;
     map[line.itemId] = roundQty((map[line.itemId] ?? 0) + qty);
@@ -40,13 +38,6 @@ export interface StockDeltaResult {
   changes: { itemId: string; delta: number }[];
 }
 
-/**
- * Idempotently applies the difference between previously deducted quantities
- * for a work order and the target quantities for its updated state.
- * - Re-saving the same work order without changes produces zero deltas.
- * - Decreasing qty or reverting to 'booked' restores stock.
- * - Never drives warehouse stockQty below 0; tracks actual deducted qty for exact reversibility.
- */
 export function applyWorkOrderStockDelta(
   warehouse: WarehouseItem[],
   prevDeducted: Record<string, number>,
@@ -67,7 +58,6 @@ export function applyWorkOrderStockDelta(
 
     const item = warehouseMap.get(itemId);
     if (!item) {
-      // Item no longer exists in warehouse
       continue;
     }
 
@@ -76,7 +66,6 @@ export function applyWorkOrderStockDelta(
       continue;
     }
 
-    // Positive delta = deduct from warehouse; negative delta = return to warehouse
     let actualDelta = rawDelta;
     if (rawDelta > 0) {
       const available = roundQty(clampNonNegative(item.stockQty));
@@ -104,28 +93,18 @@ export function revertWorkOrderStock(
   warehouse: WarehouseItem[],
   order: WorkOrder
 ): WarehouseItem[] {
-  if (!order.deductedItems || Object.keys(order.deductedItems).length === 0) {
-    return warehouse;
-  }
-  return warehouse.map((item) => {
-    const deducted = roundQty(clampNonNegative(order.deductedItems[item.id] ?? 0));
-    if (deducted <= 0) return item;
+  const deducted = order.deductedItems ?? {};
+  const keys = Object.keys(deducted);
+  if (keys.length === 0) return warehouse;
+
+  return warehouse.map((w) => {
+    const qty = roundQty(clampNonNegative(deducted[w.id] ?? 0));
+    if (qty <= 0) return w;
     return {
-      ...item,
-      stockQty: roundQty(clampNonNegative(item.stockQty) + deducted),
+      ...w,
+      stockQty: roundQty(clampNonNegative(w.stockQty) + qty),
     };
   });
-}
-
-export type StockStatus = 'ok' | 'low' | 'critical';
-
-export function getStockStatus(item: WarehouseItem): StockStatus {
-  const qty = roundQty(clampNonNegative(item.stockQty));
-  const min = roundQty(clampNonNegative(item.minStock));
-  if (qty <= 0) return 'critical';
-  if (min > 0 && qty < min * 0.5) return 'critical';
-  if (min > 0 && qty < min) return 'low';
-  return 'ok';
 }
 
 export interface ReceiptInput {
@@ -143,10 +122,10 @@ export function applyStockReceipt(
   input: ReceiptInput
 ): { warehouse: WarehouseItem[]; receipts: StockReceipt[]; receipt: StockReceipt | null } {
   const qty = roundQty(clampNonNegative(input.qty));
-  if (qty <= 0) return { warehouse, receipts, receipt: null };
-
   const target = warehouse.find((w) => w.id === input.itemId);
-  if (!target) return { warehouse, receipts, receipt: null };
+  if (!target || qty <= 0) {
+    return { warehouse, receipts, receipt: null };
+  }
 
   const price = roundMoney(clampNonNegative(input.purchasePrice));
   const nextWarehouse = warehouse.map((w) =>
@@ -216,4 +195,15 @@ export function applyStockAdjustment(
     adjustments: [adjustment, ...adjustments],
     adjustment,
   };
+}
+
+export type StockStatus = 'ok' | 'low' | 'critical';
+
+export function getStockStatus(item: WarehouseItem): StockStatus {
+  const qty = roundQty(clampNonNegative(item.stockQty));
+  const min = roundQty(clampNonNegative(item.minStock));
+  if (qty <= 0) return 'critical';
+  if (min > 0 && qty < min * 0.5) return 'critical';
+  if (min > 0 && qty < min) return 'low';
+  return 'ok';
 }

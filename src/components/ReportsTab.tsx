@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   STATUSES,
-  STATUS_MAP,
   StatusId,
+  StatusMeta,
+  getStatusMeta,
   WarehouseItem,
   WorkOrder,
   formatMoney,
@@ -17,6 +18,7 @@ import {
 type ReportSubTab = 'required' | 'orders' | 'revenue' | 'profit';
 
 interface ReportsTabProps {
+  statuses?: StatusMeta[];
   warehouse: WarehouseItem[];
   workOrders: WorkOrder[];
   onOpenWorkOrder: (order: WorkOrder) => void;
@@ -24,6 +26,7 @@ interface ReportsTabProps {
 }
 
 export const ReportsTab: React.FC<ReportsTabProps> = ({
+  statuses = STATUSES,
   warehouse,
   workOrders,
   onOpenWorkOrder,
@@ -227,7 +230,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               onChange={(e) => setStatusFilter(e.target.value as StatusId | 'all')}
             >
               <option value="all">Все статусы ({workOrders.length})</option>
-              {STATUSES.map((s) => (
+              {statuses.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.label}
                 </option>
@@ -255,7 +258,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <tbody>
                 {financialFiltered.rows.map((r) => {
                   const wo = workOrders.find((w) => w.id === r.orderId);
-                  const st = STATUS_MAP[r.status];
+                  const st = getStatusMeta(statuses, r.status);
                   return (
                     <tr
                       key={r.orderId}
@@ -372,7 +375,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <tbody>
                 {financialAll.rows.map((r) => {
                   const wo = workOrders.find((w) => w.id === r.orderId);
-                  const st = STATUS_MAP[r.status];
+                  const st = getStatusMeta(statuses, r.status);
                   return (
                     <tr
                       key={r.orderId}

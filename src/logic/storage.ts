@@ -1,6 +1,20 @@
-import { CrmState } from '../types';
+import { CrmState, StatusId, buildDefaultSettings } from '../types';
 
-export const CRM_STORAGE_KEY = 'gaz_service_crm_demo_v2';
+export const CRM_STORAGE_KEY = 'gaz_service_crm_demo_v3';
+
+const LEGACY_STATUS_MAP: Record<string, StatusId> = {
+  booked: 'preliminary',
+  in_progress: 'in_work_req',
+  parts_pending: 'in_work_req',
+  engine_prelim: 'engine_prelim',
+  ready: 'ready_unpaid',
+  closed: 'completed_paid',
+  warranty: 'warranty',
+};
+
+export function migrateLegacyStatus(status: string): StatusId {
+  return LEGACY_STATUS_MAP[status] ?? status;
+}
 
 export function saveStateToStorage(state: CrmState, storage: Storage | null = getBrowserStorage()): void {
   if (!storage) return;
@@ -66,10 +80,10 @@ export function parseAndValidateBackupJson(raw: string): BackupParseResult {
   }
 
   const obj = parsed as Record<string, unknown>;
-  if (obj.schemaVersion !== 2) {
+  if (obj.schemaVersion !== 3 && obj.schemaVersion !== 2) {
     return {
       ok: false,
-      error: `Неподдерживаемая версия схемы бэкапа: ${String(obj.schemaVersion ?? 'не указана')} (ожидается 2).`,
+      error: `Неподдерживаемая версия схемы бэкапа: ${String(obj.schemaVersion ?? 'не указана')} (ожидается 3).`,
     };
   }
 
@@ -91,10 +105,23 @@ export function parseAndValidateBackupJson(raw: string): BackupParseResult {
     }
   }
 
+  const defaults = buildDefaultSettings();
+  const rawSettings = (obj.settings && typeof obj.settings === 'object'
+    ? (obj.settings as Partial<CrmState['settings']>)
+    : {}) as Partial<CrmState['settings']>;
+
+  const isLegacy = obj.schemaVersion === 2;
+  const bookings = (obj.bookings as CrmState['bookings']).map((b) =>
+    isLegacy ? { ...b, status: migrateLegacyStatus(b.status) } : b
+  );
+  const workOrders = (obj.workOrders as CrmState['workOrders']).map((w) =>
+    isLegacy ? { ...w, status: migrateLegacyStatus(w.status) } : w
+  );
+
   const state: CrmState = {
-    schemaVersion: 2,
-    bookings: obj.bookings as CrmState['bookings'],
-    workOrders: obj.workOrders as CrmState['workOrders'],
+    schemaVersion: 3,
+    bookings,
+    workOrders,
     warehouse: obj.warehouse as CrmState['warehouse'],
     services: obj.services as CrmState['services'],
     clients: obj.clients as CrmState['clients'],
@@ -102,6 +129,24 @@ export function parseAndValidateBackupJson(raw: string): BackupParseResult {
     receipts: obj.receipts as CrmState['receipts'],
     adjustments: obj.adjustments as CrmState['adjustments'],
     supplierOrders: obj.supplierOrders as CrmState['supplierOrders'],
+    settings: {
+      companyName: rawSettings.companyName || defaults.companyName,
+      companyInn: rawSettings.companyInn || defaults.companyInn,
+      companyAddress: rawSettings.companyAddress || defaults.companyAddress,
+      companyPhone: rawSettings.companyPhone || defaults.companyPhone,
+      posts: Array.isArray(rawSettings.posts) && rawSettings.posts.length > 0 ? rawSettings.posts : defaults.posts,
+      statuses:
+        Array.isArray(rawSettings.statuses) && rawSettings.statuses.length > 0
+          ? rawSettings.statuses
+          : defaults.statuses,
+      adSources: Array.isArray(rawSettings.adSources) ? rawSettings.adSources : defaults.adSources,
+      complexities: Array.isArray(rawSettings.complexities) ? rawSettings.complexities : defaults.complexities,
+      discountCards: Array.isArray(rawSettings.discountCards) ? rawSettings.discountCards : defaults.discountCards,
+      requiredFields: {
+        ...defaults.requiredFields,
+        ...(rawSettings.requiredFields ?? {}),
+      },
+    },
   };
 
   return { ok: true, state };

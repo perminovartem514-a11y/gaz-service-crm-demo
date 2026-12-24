@@ -6,12 +6,11 @@ import {
   CrmState,
   END_HOUR,
   NavTab,
-  POSTS,
+  CrmSettings,
   START_HOUR,
-  STATUSES,
-  STATUS_MAP,
   ServiceItem,
   StatusId,
+  getStatusMeta,
   WarehouseItem,
   WorkOrder,
   addDays,
@@ -33,6 +32,7 @@ import {
   revertWorkOrderStock,
 } from './logic/inventory';
 import { mergeServices } from './logic/linking';
+import { duplicateWorkOrder } from './logic/orders';
 import { loadStateFromStorage, saveStateToStorage } from './logic/storage';
 import {
   CalendarIcon,
@@ -51,7 +51,9 @@ import { WorkOrderModal } from './components/WorkOrderModal';
 import { WarehouseTab } from './components/WarehouseTab';
 import { ServicesTab } from './components/ServicesTab';
 import { ReportsTab } from './components/ReportsTab';
-import { ClientsTab, OrdersTab, StaffTab } from './components/OrdersClientsStaffTabs';
+import { ClientsTab, StaffTab } from './components/OrdersClientsStaffTabs';
+import { OrdersTab } from './components/OrdersTab';
+import { OrderSettingsModal } from './components/OrderSettingsModal';
 import { BackupModal } from './components/BackupModal';
 
 const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
@@ -156,6 +158,7 @@ export const App: React.FC = () => {
 
   // Backup Modal state
   const [backupOpen, setBackupOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   // Current time clock
   const [nowMin, setNowMin] = useState<number>(() => {
@@ -197,9 +200,11 @@ export const App: React.FC = () => {
     });
   }, [bookings, postFilter, statusFilter, search]);
 
+  const activePosts = crm.settings.posts;
+  const activeStatuses = crm.settings.statuses;
   const visiblePosts = useMemo(
-    () => (postFilter === 0 ? POSTS : POSTS.filter((p) => p.id === postFilter)),
-    [postFilter]
+    () => (postFilter === 0 ? activePosts : activePosts.filter((p) => p.id === postFilter)),
+    [postFilter, activePosts]
   );
 
   // Navigation dates
@@ -228,7 +233,7 @@ export const App: React.FC = () => {
   const openCreate = (preset?: Partial<Booking>) => {
     setModalMode('create');
     setModalInitial({
-      postId: (postFilter || 1) as 1 | 2 | 3,
+      postId: (postFilter || 1) ,
       date: currentDate,
       startMin: 10 * 60,
       endMin: 12 * 60,
@@ -253,7 +258,7 @@ export const App: React.FC = () => {
       startDateTime: `${currentDate}T10:00`,
       endDateTime: `${currentDate}T12:00`,
       complexity: '',
-      postId: (postFilter || 1) as 1 | 2 | 3,
+      postId: (postFilter || 1) ,
       clientName: '',
       clientPhone: '',
       vehicleModel: '',
@@ -323,7 +328,7 @@ export const App: React.FC = () => {
         startMin + 60,
         parseTimeToMin(savedOrder.endDateTime.slice(11, 16) || '12:00')
       );
-      const post = POSTS.find((p) => p.id === savedOrder.postId) ?? POSTS[0];
+      const post = prev.settings.posts.find((p) => p.id === savedOrder.postId) ?? prev.settings.posts[0];
       const workTitle =
         savedOrder.services.map((s) => s.name).join(', ') ||
         savedOrder.comment ||
@@ -393,6 +398,81 @@ export const App: React.FC = () => {
     });
     setWoModalOpen(false);
     setEditingWorkOrder(null);
+  };
+
+  const handleDuplicateWorkOrder = (source: WorkOrder) => {
+    let created: WorkOrder | null = null;
+    setCrm((prev) => {
+      const nextNum = nextOrderNumber(prev.workOrders);
+      created = duplicateWorkOrder(source, nextNum);
+      return {
+        ...prev,
+        workOrders: [created, ...prev.workOrders],
+      };
+    });
+    if (created) {
+      showToast(`Создана копия заказ-наряда №${(created as WorkOrder).number}`);
+    }
+  };
+
+  const handleChangeWorkOrderStatus = (orderId: string, nextStatus: StatusId) => {
+    setCrm((prev) => {
+      const target = prev.workOrders.find((w) => w.id === orderId);
+      if (!target || target.status === nextStatus) return prev;
+      const updatedDraft: WorkOrder = { ...target, status: nextStatus };
+      const deltaRes = applyWorkOrderStockDelta(
+        prev.warehouse,
+        target.deductedItems ?? {},
+        updatedDraft
+      );
+      const savedOrder: WorkOrder = {
+        ...updatedDraft,
+        deductedItems: deltaRes.deductedItems,
+      };
+      return {
+        ...prev,
+        warehouse: deltaRes.warehouse,
+        workOrders: prev.workOrders.map((w) => (w.id === orderId ? savedOrder : w)),
+        bookings: prev.bookings.map((b) =>
+          b.workOrderId === orderId || b.id === target.bookingId
+            ? { ...b, status: nextStatus }
+            : b
+        ),
+      };
+    });
+    const st = getStatusMeta(activeStatuses, nextStatus);
+    showToast(`Статус изменён: ${st.shortLabel}`);
+  };
+
+  const handleUpdateSettings = (nextSettings: CrmSettings) => {
+    setCrm((prev) => ({
+      ...prev,
+      settings: nextSettings,
+    }));
+  };
+
+  const handleAddVehicleToFirstClient = (
+    model: string,
+    plate: string,
+    vin: string,
+    year: string
+  ) => {
+    setCrm((prev) => {
+      if (prev.clients.length === 0) return prev;
+      const first = prev.clients[0];
+      const nextClient: ClientRecord = {
+        ...first,
+        vehicles: [
+          ...first.vehicles,
+          { id: makeId('veh'), model, plate, vin, mileage: 0, year },
+        ],
+      };
+      return {
+        ...prev,
+        clients: [nextClient, ...prev.clients.slice(1)],
+      };
+    });
+    showToast(`Автомобиль ${model} (${plate}) добавлен в базу`);
   };
 
   const handleDeleteWorkOrder = (orderId: string) => {
@@ -579,7 +659,7 @@ export const App: React.FC = () => {
   };
 
   // Drag & Drop handlers on Desktop Day Grid
-  const handleDropOnCell = (postId: 1 | 2 | 3, slotStartMin: number) => {
+  const handleDropOnCell = (postId: number, slotStartMin: number) => {
     if (!draggingId) return;
     setCrm((prev) => ({
       ...prev,
@@ -598,7 +678,7 @@ export const App: React.FC = () => {
           date: currentDate,
           startMin: clampedStart,
           endMin: newEnd,
-          master: POSTS.find((p) => p.id === postId)?.master || b.master,
+          master: prev.settings.posts.find((p) => p.id === postId)?.master || b.master,
         };
       }),
     }));
@@ -742,11 +822,17 @@ export const App: React.FC = () => {
           {activeTab === 'orders' && (
             <OrdersTab
               workOrders={crm.workOrders}
+              staff={crm.staff}
+              settings={crm.settings}
               onCreateWorkOrder={() => openNewWorkOrder()}
               onOpenWorkOrder={(wo) => {
                 setEditingWorkOrder(wo);
                 setWoModalOpen(true);
               }}
+              onDuplicateWorkOrder={handleDuplicateWorkOrder}
+              onDeleteWorkOrder={handleDeleteWorkOrder}
+              onChangeWorkOrderStatus={handleChangeWorkOrderStatus}
+              onOpenSettings={() => setSettingsModalOpen(true)}
             />
           )}
 
@@ -883,7 +969,7 @@ export const App: React.FC = () => {
                     aria-label="Фильтр по посту"
                   >
                     <option value={0}>Все посты</option>
-                    {POSTS.map((p) => (
+                    {activePosts.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
@@ -897,7 +983,7 @@ export const App: React.FC = () => {
                     aria-label="Фильтр по статусу"
                   >
                     <option value="all">Все статусы</option>
-                    {STATUSES.map((s) => (
+                    {activeStatuses.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.label}
                       </option>
@@ -933,7 +1019,7 @@ export const App: React.FC = () => {
                 >
                   Все посты
                 </button>
-                {POSTS.map((p) => (
+                {activePosts.map((p) => (
                   <button
                     key={p.id}
                     type="button"
@@ -954,7 +1040,7 @@ export const App: React.FC = () => {
                 >
                   Все
                 </button>
-                {STATUSES.map((s) => {
+                {activeStatuses.map((s) => {
                   const active = statusFilter === s.id;
                   return (
                     <button
@@ -1063,7 +1149,7 @@ export const App: React.FC = () => {
                                 {rowBookings.map((b) => {
                                   const leftPct = ((b.startMin - START_HOUR * 60) / TOTAL_MINS) * 100;
                                   const widthPct = ((b.endMin - b.startMin) / TOTAL_MINS) * 100;
-                                  const st = STATUS_MAP[b.status];
+                                  const st = getStatusMeta(activeStatuses, b.status);
                                   return (
                                     <div
                                       key={b.id}
@@ -1157,7 +1243,7 @@ export const App: React.FC = () => {
                                 );
                               }
                               const b = item.data;
-                              const st = STATUS_MAP[b.status];
+                              const st = getStatusMeta(activeStatuses, b.status);
                               return (
                                 <div
                                   key={b.id}
@@ -1233,7 +1319,7 @@ export const App: React.FC = () => {
                               }
                             >
                               {cellBookings.map((b) => {
-                                const st = STATUS_MAP[b.status];
+                                const st = getStatusMeta(activeStatuses, b.status);
                                 return (
                                   <div
                                     key={b.id}
@@ -1295,7 +1381,7 @@ export const App: React.FC = () => {
                               <div
                                 key={b.id}
                                 className="month-pill"
-                                style={{ backgroundColor: STATUS_MAP[b.status].color }}
+                                style={{ backgroundColor: getStatusMeta(activeStatuses, b.status).color }}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   openEdit(b);
@@ -1321,6 +1407,8 @@ export const App: React.FC = () => {
       {/* Quick Booking Modal */}
       <BookingModal
         open={modalOpen}
+        posts={activePosts}
+        statuses={activeStatuses}
         mode={modalMode}
         initial={modalInitial}
         onClose={() => setModalOpen(false)}
@@ -1332,6 +1420,7 @@ export const App: React.FC = () => {
       {/* Full Relational Work Order Modal */}
       <WorkOrderModal
         open={woModalOpen}
+        settings={crm.settings}
         initialOrder={editingWorkOrder}
         warehouse={crm.warehouse}
         services={crm.services}
@@ -1344,6 +1433,16 @@ export const App: React.FC = () => {
         onSave={handleSaveWorkOrder}
         onDelete={handleDeleteWorkOrder}
         onQuickCreateClient={handleAddClient}
+      />
+
+      {/* Orders & CRM Settings Modal */}
+      <OrderSettingsModal
+        open={settingsModalOpen}
+        settings={crm.settings}
+        clients={crm.clients}
+        onClose={() => setSettingsModalOpen(false)}
+        onUpdateSettings={handleUpdateSettings}
+        onAddVehicleToFirstClient={handleAddVehicleToFirstClient}
       />
 
       {/* Backup & Local Storage Modal */}

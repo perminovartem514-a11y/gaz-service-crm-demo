@@ -16,6 +16,14 @@ import {
   exportRequiredOrdersCsv,
 } from '../reports';
 import { exportBackupJson, parseAndValidateBackupJson } from '../storage';
+import {
+  ORDER_COLUMNS,
+  duplicateWorkOrder,
+  exportOrdersCsv,
+  filterWorkOrders,
+  validateWorkOrderRequired,
+} from '../orders';
+import { STATUSES } from '../../types';
 import { WorkOrder } from '../../types';
 
 function makeEmptyOrder(overrides: Partial<WorkOrder> = {}): WorkOrder {
@@ -261,7 +269,7 @@ describe('reports & CSV export', () => {
 
   it('computes financial summary from demo orders', () => {
     const state = buildDemoState();
-    const closed = state.workOrders.filter((w) => w.status === 'closed');
+    const closed = state.workOrders.filter((w) => w.status === 'completed_paid' || w.status === 'completed_table');
     const fin = calcFinancialSummary(closed);
     expect(fin.ordersCount).toBe(2);
     expect(fin.totalRevenue).toBeGreaterThan(0);
@@ -318,5 +326,160 @@ describe('storage backup & validation', () => {
     expect(parseAndValidateBackupJson('[]').ok).toBe(false);
     expect(parseAndValidateBackupJson(JSON.stringify({ schemaVersion: 1 })).ok).toBe(false);
     expect(parseAndValidateBackupJson(JSON.stringify({ schemaVersion: 2, bookings: [] })).ok).toBe(false);
+  });
+});
+
+
+describe('Splus orders logic (14 statuses, filters, discounts, CSV, duplication, migration)', () => {
+  it('defines all 14 exact Splus statuses and 22 configurable list columns (8 default on)', () => {
+    expect(STATUSES).toHaveLength(14);
+    expect(STATUSES[0].label).toBe('В работе (запчасти в "заявке")');
+    expect(STATUSES[13].label).toBe('ГАРАНТИЯ!');
+    expect(ORDER_COLUMNS).toHaveLength(22);
+    expect(ORDER_COLUMNS.filter((c) => c.defaultVisible)).toHaveLength(8);
+  });
+
+  it('filters work orders by search, status, responsible, and date range', () => {
+    const state = buildDemoState();
+    const byStatus = filterWorkOrders(state.workOrders, {
+      search: '',
+      status: 'cashless_hold',
+      responsibleId: 'all',
+      dateFrom: '',
+      dateTo: '',
+    });
+    expect(byStatus).toHaveLength(1);
+    expect(byStatus[0].clientName).toContain('НеваПродСнаб');
+
+    const bySearch = filterWorkOrders(state.workOrders, {
+      search: 'С627АА78',
+      status: 'all',
+      responsibleId: 'all',
+      dateFrom: '',
+      dateTo: '',
+    });
+    expect(bySearch.length).toBeGreaterThanOrEqual(1);
+
+    const byResp = filterWorkOrders(state.workOrders, {
+      search: '',
+      status: 'all',
+      responsibleId: 'st-3',
+      dateFrom: '',
+      dateTo: '',
+    });
+    expect(byResp.length).toBeGreaterThan(0);
+    expect(byResp.every((o) => (o.responsibleIds ?? []).includes('st-3'))).toBe(true);
+  });
+
+  it('calculates totals with ruble and percentage discounts and balance due', () => {
+    const order = makeEmptyOrder({
+      serviceDiscountType: 'rub',
+      serviceDiscountValue: 500,
+      productDiscountType: 'pct',
+      productDiscountValue: 10,
+      paidAmount: 2000,
+      services: [
+        {
+          id: 's1',
+          name: 'Диагностика',
+          executorId: 'st-1',
+          executorName: 'Мастер',
+          qty: 1,
+          price: 2500,
+          discountPct: 0,
+          salaryType: 'percent',
+          salaryValue: 40,
+        },
+      ],
+      products: [
+        {
+          id: 'p1',
+          itemId: 'wh-1',
+          name: 'Фильтр',
+          oem: 'F-1',
+          warehouse: 'Основной склад',
+          unit: 'шт',
+          qty: 2,
+          price: 1000,
+          purchasePrice: 600,
+          discountPct: 0,
+          source: 'manual',
+          stockGroup: 'warehouse',
+        },
+      ],
+    });
+    const t = calcWorkOrderTotals(order);
+    expect(t.servicesTotal).toBe(2000); // 2500 - 500 rub
+    expect(t.productsTotal).toBe(1800); // 2000 - 10%
+    expect(t.grandTotal).toBe(3800);
+    expect(t.balanceDue).toBe(1800); // 3800 - 2000 paid
+  });
+
+  it('duplicates a work order with clean payment & stock state', () => {
+    const state = buildDemoState();
+    const paid = state.workOrders.find((w) => w.paidAmount > 0)!;
+    const copy = duplicateWorkOrder(paid, '40099');
+    expect(copy.id).not.toBe(paid.id);
+    expect(copy.number).toBe('40099');
+    expect(copy.status).toBe('preliminary');
+    expect(copy.paidAmount).toBe(0);
+    expect(copy.payments).toEqual([]);
+    expect(copy.deductedItems).toEqual({});
+    expect(copy.services.length).toBe(paid.services.length);
+  });
+
+  it('exports CSV with UTF-8 BOM and formula-injection escaping', () => {
+    const state = buildDemoState();
+    const risky = makeEmptyOrder({
+      number: '40055',
+      clientName: '=CMD|evil;test',
+      comment: 'Проверка "кавычек"',
+    });
+    const csv = exportOrdersCsv(
+      [risky],
+      ['number', 'client', 'comment'],
+      { settings: state.settings, staff: state.staff }
+    );
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain("'=CMD|evil;test");
+    expect(csv).toContain('""кавычек""');
+  });
+
+  it('validates configurable required fields', () => {
+    const blank = makeEmptyOrder({ clientName: '', vehiclePlate: '' });
+    const errs = validateWorkOrderRequired(blank, {
+      clientName: true,
+      clientPhone: false,
+      vehicleModel: false,
+      vehiclePlate: true,
+      postId: false,
+      mileage: false,
+      appealReason: false,
+    });
+    expect(errs).toEqual(['ФИО контрагента', 'Гос. номер']);
+  });
+
+  it('migrates legacy v2 backups cleanly to v3', () => {
+    const state = buildDemoState();
+    const legacyJson = JSON.stringify({
+      schemaVersion: 2,
+      bookings: [{ ...state.bookings[0], status: 'booked' }],
+      workOrders: [{ ...state.workOrders[0], status: 'closed' }],
+      warehouse: state.warehouse,
+      services: state.services,
+      clients: state.clients,
+      staff: state.staff,
+      receipts: [],
+      adjustments: [],
+      supplierOrders: [],
+    });
+    const res = parseAndValidateBackupJson(legacyJson);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.state.schemaVersion).toBe(3);
+      expect(res.state.bookings[0].status).toBe('preliminary');
+      expect(res.state.workOrders[0].status).toBe('completed_paid');
+      expect(res.state.settings.statuses).toHaveLength(14);
+    }
   });
 });

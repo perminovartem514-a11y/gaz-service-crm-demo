@@ -2,14 +2,18 @@ import React, { useState, useEffect } from 'react';
 import {
   Booking,
   POSTS,
+  PostItem,
   STATUSES,
   StatusId,
+  StatusMeta,
   formatMin,
   parseTimeToMin,
 } from '../types';
 
 interface BookingModalProps {
   open: boolean;
+  posts?: PostItem[];
+  statuses?: StatusMeta[];
   mode: 'create' | 'edit';
   initial: Partial<Booking>;
   onClose: () => void;
@@ -29,6 +33,8 @@ const VEHICLES = [
 
 export const BookingModal: React.FC<BookingModalProps> = ({
   open,
+  posts = POSTS,
+  statuses = STATUSES,
   mode,
   initial,
   onClose,
@@ -36,7 +42,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   onDelete,
   onOpenWorkOrder,
 }) => {
-  const [postId, setPostId] = useState<1 | 2 | 3>(initial.postId ?? 1);
+  const [postId, setPostId] = useState<number>(initial.postId ?? posts[0]?.id ?? 1);
   const [date, setDate] = useState(initial.date ?? '');
   const [startTime, setStartTime] = useState(formatMin(initial.startMin ?? 600));
   const [endTime, setEndTime] = useState(formatMin(initial.endMin ?? 720));
@@ -45,7 +51,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [client, setClient] = useState(initial.client ?? '');
   const [phone, setPhone] = useState(initial.phone ?? '');
   const [work, setWork] = useState(initial.work ?? '');
-  const [status, setStatus] = useState<StatusId>(initial.status ?? 'booked');
+  const [status, setStatus] = useState<StatusId>(initial.status ?? 'preliminary');
   const [notes, setNotes] = useState(initial.notes ?? '');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -61,7 +67,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setClient(initial.client ?? '');
     setPhone(initial.phone ?? '');
     setWork(initial.work ?? '');
-    setStatus(initial.status ?? 'booked');
+    setStatus(initial.status ?? 'preliminary');
     setNotes(initial.notes ?? '');
   }, [open, initial]);
 
@@ -82,7 +88,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setFormError(null);
     const sMin = Math.max(8 * 60, Math.min(23 * 60, parseTimeToMin(startTime)));
     const eMin = Math.max(sMin + 30, Math.min(24 * 60, parseTimeToMin(endTime)));
-    const post = POSTS.find((p) => p.id === postId) ?? POSTS[0];
+    const post = posts.find((p) => p.id === postId) ?? posts[0] ?? POSTS[0];
     onSave({
       id: initial.id,
       orderNumber: initial.orderNumber ?? String(Math.floor(40010 + Math.random() * 890)),
@@ -143,7 +149,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             <label className="form-field">
               <span>Статус записи</span>
               <div className="status-picker">
-                {STATUSES.map((s) => (
+                {statuses.map((s) => (
                   <button
                     key={s.id}
                     type="button"
@@ -190,9 +196,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <span>Пост</span>
               <select
                 value={postId}
-                onChange={(e) => setPostId(Number(e.target.value) as 1 | 2 | 3)}
+                onChange={(e) => setPostId(Number(e.target.value))}
               >
-                {POSTS.map((p) => (
+                {posts.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>

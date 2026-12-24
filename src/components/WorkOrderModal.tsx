@@ -1,25 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ClientRecord,
-  ComplexityLevel,
-  POSTS,
-  STATUSES,
-  STATUS_MAP,
+  CrmSettings,
+  DiscountType,
+  PaymentMethod,
   ServiceItem,
   StaffMember,
   StatusId,
   WarehouseItem,
   WorkOrder,
+  WorkOrderPayment,
   WorkOrderProductLine,
-  formatMoney,
-  formatQty,
+  WorkOrderRecommendation,
+  WorkOrderServiceLine,
+  WorkOrderTask,
+  formatMoneyExact,
+  formatRuDateTime,
   makeId,
 } from '../types';
-import { calcLineTotal, calcWorkOrderTotals, clampNonNegative, clampPct, roundQty } from '../logic/math';
-import { shouldDeductStock } from '../logic/inventory';
+import { calcLineTotal, calcWorkOrderTotals, roundMoney } from '../logic/math';
 import { addServiceWithLinks } from '../logic/linking';
+import { validateWorkOrderRequired } from '../logic/orders';
+import { PRINT_FORMS, PrintFormType, PrintPreviewModal } from './PrintPreviewModal';
 
-type WoTab = 'client' | 'services' | 'products' | 'quick' | 'recommendations' | 'tasks';
+type ModalTab = 'client' | 'services' | 'products' | 'recommendations' | 'tasks';
 
 interface WorkOrderModalProps {
   open: boolean;
@@ -28,11 +32,18 @@ interface WorkOrderModalProps {
   services: ServiceItem[];
   clients: ClientRecord[];
   staff: StaffMember[];
+  settings: CrmSettings;
   onClose: () => void;
   onSave: (order: WorkOrder) => void;
   onDelete?: (orderId: string) => void;
-  onQuickCreateClient: (client: ClientRecord) => void;
+  onQuickCreateClient?: (client: ClientRecord) => void;
 }
+
+const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  cash: 'Наличные',
+  card: 'Карта',
+  cashless: 'Безнал (счёт)',
+};
 
 export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   open,
@@ -41,347 +52,495 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   services,
   clients,
   staff,
+  settings,
   onClose,
   onSave,
   onDelete,
   onQuickCreateClient,
 }) => {
-  const [draft, setDraft] = useState<WorkOrder | null>(initialOrder);
-  const [activeTab, setActiveTab] = useState<WoTab>('client');
-  const [localNotice, setLocalNotice] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<WorkOrder | null>(null);
+  const [activeTab, setActiveTab] = useState<ModalTab>('client');
+  const [validationErrors, setValidationErrors] = useState<string[]>([]);
 
-  // Search states
-  const [clientQuery, setClientQuery] = useState('');
+  // Header popovers
+  const [printMenuOpen, setPrintMenuOpen] = useState(false);
+  const [printForm, setPrintForm] = useState<PrintFormType | null>(null);
+  const [respMenuOpen, setRespMenuOpen] = useState(false);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
+
+  // Discount & payment panels
+  const [showSvcDiscount, setShowSvcDiscount] = useState(false);
+  const [showProdDiscount, setShowProdDiscount] = useState(false);
+  const [showPaymentForm, setShowPaymentForm] = useState(false);
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('card');
+  const [payComment, setPayComment] = useState('');
+
+  // Client tab expandables & picker
+  const [showAppealReason, setShowAppealReason] = useState(false);
+  const [showRecText, setShowRecText] = useState(false);
   const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
-  const [showNewClientForm, setShowNewClientForm] = useState(false);
-  const [newClientName, setNewClientName] = useState('');
-  const [newClientPhone, setNewClientPhone] = useState('');
-  const [newVehicleModel, setNewVehicleModel] = useState('ГАЗель Next');
-  const [newVehiclePlate, setNewVehiclePlate] = useState('');
-  const [newVehicleVin, setNewVehicleVin] = useState('');
 
-  const [serviceQuery, setServiceQuery] = useState('');
-  const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
-
-  const [productQuery, setProductQuery] = useState('');
-  const [productDropdownOpen, setProductDropdownOpen] = useState(false);
-
-  const [newRecText, setNewRecText] = useState('');
-  const [newRecRemind, setNewRecRemind] = useState(true);
-
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskAssigneeId, setNewTaskAssigneeId] = useState(staff[0]?.id ?? '');
-
+  // Services / Products search
+  const [svcSearch, setSvcSearch] = useState('');
+  const [prodSearch, setProdSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Sync draft whenever modal opens with a new order
-  React.useEffect(() => {
+  const printRef = useRef<HTMLDivElement>(null);
+  const respRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
     if (open && initialOrder) {
-      setDraft(structuredClone(initialOrder));
-      setActiveTab(initialOrder.clientName ? 'services' : 'client');
-      setClientQuery('');
-      setServiceQuery('');
-      setProductQuery('');
-      setLocalNotice(null);
-      setSaveError(null);
-      setShowNewClientForm(false);
+      const cloned: WorkOrder = {
+        ...initialOrder,
+        responsibleIds: [...(initialOrder.responsibleIds ?? [])],
+        payments: [...(initialOrder.payments ?? [])],
+        services: initialOrder.services.map((s) => ({ ...s })),
+        products: initialOrder.products.map((p) => ({ ...p })),
+        recommendations: initialOrder.recommendations.map((r) => ({ ...r })),
+        tasks: initialOrder.tasks.map((t) => ({ ...t })),
+        deductedItems: { ...(initialOrder.deductedItems ?? {}) },
+      };
+      setDraft(cloned);
+      setActiveTab('client');
+      setValidationErrors([]);
+      setPrintMenuOpen(false);
+      setRespMenuOpen(false);
+      setShowPaymentForm(false);
+      setShowSvcDiscount((cloned.serviceDiscountValue ?? cloned.serviceDiscountPct) > 0);
+      setShowProdDiscount((cloned.productDiscountValue ?? cloned.productDiscountPct) > 0);
+      setShowAppealReason(Boolean(cloned.appealReason?.trim()));
+      setShowRecText(Boolean(cloned.recommendationsText?.trim()));
+      setSvcSearch('');
+      setProdSearch('');
       setConfirmDelete(false);
+      setInfoNotice(null);
     }
   }, [open, initialOrder]);
 
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (printRef.current && !printRef.current.contains(target)) setPrintMenuOpen(false);
+      if (respRef.current && !respRef.current.contains(target)) setRespMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
   const totals = useMemo(() => (draft ? calcWorkOrderTotals(draft) : null), [draft]);
 
-  const clientMatches = useMemo(() => {
-    const q = clientQuery.trim().toLowerCase();
-    const list: { client: ClientRecord; vehicle: ClientRecord['vehicles'][number] }[] = [];
-    for (const c of clients) {
-      for (const v of c.vehicles) {
-        const hay = `${v.plate} ${v.model} ${v.vin} ${c.name} ${c.phone}`.toLowerCase();
-        if (!q || hay.includes(q)) {
-          list.push({ client: c, vehicle: v });
-        }
-      }
-    }
-    return list.slice(0, 10);
-  }, [clients, clientQuery]);
+  const matchingClients = useMemo(() => {
+    if (!draft) return [];
+    const q = draft.clientName.trim().toLowerCase();
+    if (!q) return clients.slice(0, 6);
+    return clients
+      .filter((c) => {
+        const vehs = c.vehicles.map((v) => `${v.model} ${v.plate}`).join(' ');
+        return `${c.name} ${c.phone} ${vehs}`.toLowerCase().includes(q);
+      })
+      .slice(0, 8);
+  }, [clients, draft?.clientName]);
 
-  const serviceMatches = useMemo(() => {
-    const q = serviceQuery.trim().toLowerCase();
+  const filteredServicesCatalog = useMemo(() => {
+    const q = svcSearch.trim().toLowerCase();
+    if (!q) return [];
     return services
-      .filter((s) => !q || `${s.name} ${s.category}`.toLowerCase().includes(q))
-      .slice(0, 12);
-  }, [services, serviceQuery]);
+      .filter((s) => `${s.name} ${s.category}`.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [services, svcSearch]);
 
-  const productMatches = useMemo(() => {
-    const q = productQuery.trim().toLowerCase();
+  const filteredWarehouseCatalog = useMemo(() => {
+    const q = prodSearch.trim().toLowerCase();
+    if (!q) return [];
     return warehouse
-      .filter((w) => !q || `${w.name} ${w.oem} ${w.category} ${w.manufacturer}`.toLowerCase().includes(q))
-      .slice(0, 12);
-  }, [warehouse, productQuery]);
-
-  const quickServices = useMemo(() => services.filter((s) => s.quickAccess), [services]);
-  const quickProducts = useMemo(() => warehouse.filter((w) => w.quickAccess), [warehouse]);
+      .filter((w) => `${w.name} ${w.oem} ${w.category}`.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [warehouse, prodSearch]);
 
   if (!open || !draft || !totals) return null;
 
-  const notify = (msg: string) => {
-    setLocalNotice(msg);
-    setTimeout(() => {
-      setLocalNotice((prev) => (prev === msg ? null : prev));
-    }, 3500);
+  const updateDraft = (patch: Partial<WorkOrder>) => {
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+    if (validationErrors.length > 0) setValidationErrors([]);
   };
 
-  const defaultExecutor = staff.find((s) => s.postId === draft.postId) ?? staff[0];
+  const toggleResponsible = (staffId: string) => {
+    const cur = draft.responsibleIds ?? [];
+    const next = cur.includes(staffId) ? cur.filter((id) => id !== staffId) : [...cur, staffId];
+    updateDraft({ responsibleIds: next });
+  };
 
-  const handleSelectClientVehicle = (
-    c: ClientRecord,
-    v: ClientRecord['vehicles'][number]
-  ) => {
-    setDraft({
-      ...draft,
+  const selectClientAndVehicle = (c: ClientRecord, vehIdx = 0) => {
+    const v = c.vehicles[vehIdx];
+    updateDraft({
       clientId: c.id,
       clientName: c.name,
       clientPhone: c.phone,
-      vehicleId: v.id,
-      vehicleModel: v.model,
-      vehiclePlate: v.plate,
-      vehicleVin: v.vin,
-      mileage: v.mileage,
+      vehicleId: v?.id,
+      vehicleModel: v?.model ?? draft.vehicleModel,
+      vehiclePlate: v?.plate ?? draft.vehiclePlate,
+      vehicleVin: v?.vin ?? draft.vehicleVin,
+      vehicleYear: v?.year ?? draft.vehicleYear,
+      vehicleBody: v?.body ?? draft.vehicleBody,
+      mileage: v?.mileage ?? draft.mileage,
     });
-    setClientQuery('');
     setClientDropdownOpen(false);
-    notify(`Подставлен клиент ${c.name} (${v.plate})`);
   };
 
-  const handleCreateQuickClient = () => {
-    if (!newClientName.trim() || !newVehiclePlate.trim()) {
-      notify('Укажите имя клиента и госномер авто');
-      return;
-    }
-    const veh = {
-      id: makeId('veh'),
-      model: newVehicleModel.trim() || 'ГАЗель Next',
-      plate: newVehiclePlate.trim().toUpperCase(),
-      vin: newVehicleVin.trim().toUpperCase() || 'X96DEMO' + Math.floor(100000 + Math.random() * 899999),
-      mileage: 0,
-    };
-    const rec: ClientRecord = {
-      id: makeId('cl'),
-      name: newClientName.trim(),
-      phone: newClientPhone.trim() || '+7 (900) 000-00-00',
-      vehicles: [veh],
-    };
-    onQuickCreateClient(rec);
-    handleSelectClientVehicle(rec, veh);
-    setShowNewClientForm(false);
-    setNewClientName('');
-    setNewClientPhone('');
-    setNewVehiclePlate('');
-    setNewVehicleVin('');
-  };
-
-  const handleAddService = (svc: ServiceItem) => {
-    const res = addServiceWithLinks(draft, svc, services, warehouse, defaultExecutor);
-    setDraft(res.order);
-    setServiceQuery('');
-    setServiceDropdownOpen(false);
-    notify(res.message);
-  };
-
-  const handleAddProductManual = (item: WarehouseItem) => {
-    const existing = draft.products.find((p) => p.itemId === item.id);
-    let nextProducts: WorkOrderProductLine[];
-    if (existing) {
-      nextProducts = draft.products.map((p) =>
-        p.id === existing.id ? { ...p, qty: roundQty(p.qty + 1) } : p
-      );
+  const handleDiscountCardChange = (cardName: string) => {
+    const found = settings.discountCards.find((c) => c.name === cardName);
+    if (found) {
+      updateDraft({
+        discountCard: cardName,
+        serviceDiscountType: 'pct',
+        serviceDiscountValue: found.discountPct,
+        serviceDiscountPct: found.discountPct,
+        productDiscountType: 'pct',
+        productDiscountValue: found.discountPct,
+        productDiscountPct: found.discountPct,
+      });
+      setShowSvcDiscount(true);
+      setShowProdDiscount(true);
     } else {
-      nextProducts = [
-        ...draft.products,
-        {
-          id: makeId('wop'),
-          itemId: item.id,
-          name: item.name,
-          oem: item.oem,
-          warehouse: item.warehouse,
-          unit: item.unit,
-          qty: 1,
-          price: item.salePrice,
-          purchasePrice: item.purchasePrice,
-          discountPct: 0,
-          source: 'manual',
-          sourceLabel: 'вручную',
-        },
-      ];
+      updateDraft({ discountCard: cardName });
     }
-    setDraft({ ...draft, products: nextProducts });
-    setProductQuery('');
-    setProductDropdownOpen(false);
-    notify(`Добавлен товар «${item.name}»`);
   };
 
-  const handleAddRecommendation = () => {
-    if (!newRecText.trim()) return;
-    setDraft({
-      ...draft,
-      recommendations: [
-        ...draft.recommendations,
-        {
-          id: makeId('rec'),
-          text: newRecText.trim(),
-          remindClient: newRecRemind,
-          done: false,
-        },
-      ],
-    });
-    setNewRecText('');
-  };
-
-  const handleAddTask = () => {
-    if (!newTaskTitle.trim()) return;
-    const assignee = staff.find((s) => s.id === newTaskAssigneeId) ?? staff[0];
-    setDraft({
-      ...draft,
-      tasks: [
-        ...draft.tasks,
-        {
-          id: makeId('tsk'),
-          title: newTaskTitle.trim(),
-          assigneeId: assignee?.id ?? '',
-          assigneeName: assignee?.name ?? 'Не назначен',
-          done: false,
-        },
-      ],
-    });
-    setNewTaskTitle('');
-  };
-
-  // Явная валидация в JS: никаких «тихих» отказов — ошибка видна в шапке,
-  // а модалка переключается на вкладку с проблемным полем.
-  const failSave = (msg: string, tab?: WoTab) => {
-    if (tab) setActiveTab(tab);
-    setLocalNotice(null);
-    setSaveError(msg);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleAddPayment = (e: React.FormEvent) => {
     e.preventDefault();
-    const badNum = (v: number) => !Number.isFinite(v) || v < 0;
-    if (!draft.startDateTime) {
-      failSave('Не сохранено: укажите дату и время начала заказ-наряда.');
+    const amount = roundMoney(parseFloat(payAmount.replace(',', '.')));
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const payment: WorkOrderPayment = {
+      id: makeId('pay'),
+      date: new Date().toISOString().slice(0, 16),
+      amount,
+      method: payMethod,
+      comment: payComment.trim() || undefined,
+    };
+    const nextPayments = [...(draft.payments ?? []), payment];
+    const nextPaid = roundMoney(draft.paidAmount + amount);
+    updateDraft({
+      payments: nextPayments,
+      paidAmount: nextPaid,
+    });
+    setPayAmount('');
+    setPayComment('');
+    setShowPaymentForm(false);
+  };
+
+  /* --- Services handlers --- */
+  const handleAddCatalogService = (svc: ServiceItem) => {
+    const post = settings.posts.find((p) => p.id === draft.postId);
+    const defaultExec =
+      staff.find((st) => st.name === post?.master) ?? staff[0];
+    const res = addServiceWithLinks(
+      draft,
+      svc,
+      services,
+      warehouse,
+      defaultExec ?? { id: '', name: '', role: '', phone: '', defaultSalaryPercent: 35 }
+    );
+    updateDraft({
+      services: res.order.services,
+      products: res.order.products.map((p) => ({ ...p, stockGroup: p.stockGroup ?? 'warehouse' })),
+    });
+    setSvcSearch('');
+  };
+
+  const handleAddQuickService = () => {
+    const defaultExec = staff[0];
+    const line: WorkOrderServiceLine = {
+      id: makeId('wos'),
+      name: 'Новая услуга',
+      executorId: defaultExec?.id ?? '',
+      executorName: defaultExec?.name ?? '',
+      qty: 1,
+      price: 1500,
+      discountPct: 0,
+      salaryType: 'percent',
+      salaryValue: defaultExec?.defaultSalaryPercent ?? 35,
+    };
+    updateDraft({ services: [...draft.services, line] });
+  };
+
+  const updateServiceLine = (id: string, patch: Partial<WorkOrderServiceLine>) => {
+    updateDraft({
+      services: draft.services.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    });
+  };
+
+  const removeServiceLine = (id: string) => {
+    updateDraft({ services: draft.services.filter((s) => s.id !== id) });
+  };
+
+  /* --- Products handlers --- */
+  const handleAddWarehouseProduct = (w: WarehouseItem) => {
+    const line: WorkOrderProductLine = {
+      id: makeId('wop'),
+      itemId: w.id,
+      name: w.name,
+      oem: w.oem,
+      warehouse: w.warehouse,
+      unit: w.unit,
+      qty: 1,
+      price: w.salePrice,
+      purchasePrice: w.purchasePrice,
+      discountPct: 0,
+      source: 'manual',
+      stockGroup: 'warehouse',
+    };
+    updateDraft({ products: [...draft.products, line] });
+    setProdSearch('');
+  };
+
+  const handleAddQuickProduct = (group: 'warehouse' | 'order' | 'client') => {
+    const line: WorkOrderProductLine = {
+      id: makeId('wop'),
+      itemId: makeId(group === 'warehouse' ? 'custom' : group),
+      name:
+        group === 'client'
+          ? 'Запчасть клиента'
+          : group === 'order'
+            ? 'Запчасть под заказ'
+            : 'Быстрый товар',
+      oem: '',
+      warehouse:
+        group === 'client'
+          ? 'Товар клиента'
+          : group === 'order'
+            ? 'Под заказ'
+            : 'Основной склад',
+      unit: 'шт',
+      qty: 1,
+      price: group === 'client' ? 0 : 1000,
+      purchasePrice: group === 'client' ? 0 : 650,
+      discountPct: 0,
+      source: 'manual',
+      stockGroup: group,
+    };
+    updateDraft({ products: [...draft.products, line] });
+  };
+
+  const updateProductLine = (id: string, patch: Partial<WorkOrderProductLine>) => {
+    updateDraft({
+      products: draft.products.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    });
+  };
+
+  const removeProductLine = (id: string) => {
+    updateDraft({ products: draft.products.filter((p) => p.id !== id) });
+  };
+
+  /* --- Recommendations handlers --- */
+  const handleAddRecommendation = (recType: 'product' | 'service') => {
+    const rec: WorkOrderRecommendation = {
+      id: makeId('rec'),
+      text: recType === 'product' ? 'Рекомендованная запчасть' : 'Рекомендованная работа',
+      remindClient: true,
+      done: false,
+      side: '',
+      recType,
+      urgency: 'Средняя',
+      price: 0,
+    };
+    updateDraft({ recommendations: [...draft.recommendations, rec] });
+  };
+
+  const updateRecommendation = (id: string, patch: Partial<WorkOrderRecommendation>) => {
+    updateDraft({
+      recommendations: draft.recommendations.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    });
+  };
+
+  /* --- Tasks handlers --- */
+  const handleAddTask = () => {
+    const defaultExec = staff[0];
+    const task: WorkOrderTask = {
+      id: makeId('tsk'),
+      createdAt: new Date().toISOString().slice(0, 16),
+      title: 'Новая задача по заказ-наряду',
+      assigneeId: defaultExec?.id ?? '',
+      assigneeName: defaultExec?.name ?? '',
+      status: 'Новая',
+      qty: 1,
+      price: 0,
+      done: false,
+    };
+    updateDraft({ tasks: [...draft.tasks, task] });
+  };
+
+  const updateTask = (id: string, patch: Partial<WorkOrderTask>) => {
+    updateDraft({
+      tasks: draft.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+    });
+  };
+
+  /* --- Save handler --- */
+  const handleSave = () => {
+    const errs = validateWorkOrderRequired(draft, settings.requiredFields);
+    if (errs.length > 0) {
+      setValidationErrors(errs);
+      setActiveTab('client');
       return;
     }
-    if (badNum(draft.serviceDiscountPct) || draft.serviceDiscountPct > 100) {
-      failSave('Не сохранено: скидка на услуги должна быть от 0 до 100 %.');
-      return;
-    }
-    if (badNum(draft.productDiscountPct) || draft.productDiscountPct > 100) {
-      failSave('Не сохранено: скидка на товары должна быть от 0 до 100 %.');
-      return;
-    }
-    if (badNum(draft.paidAmount)) {
-      failSave('Не сохранено: сумма «Оплачено» должна быть числом не меньше 0.');
-      return;
-    }
-    for (const s of draft.services) {
-      if (!Number.isFinite(s.qty) || s.qty <= 0) {
-        failSave('Не сохранено: у услуги «' + s.name + '» количество должно быть больше 0.', 'services');
-        return;
-      }
-      if (badNum(s.price)) {
-        failSave('Не сохранено: у услуги «' + s.name + '» цена должна быть числом не меньше 0.', 'services');
-        return;
-      }
-      if (badNum(s.discountPct) || s.discountPct > 100) {
-        failSave('Не сохранено: у услуги «' + s.name + '» скидка должна быть от 0 до 100 %.', 'services');
-        return;
-      }
-    }
-    for (const p of draft.products) {
-      if (!Number.isFinite(p.qty) || p.qty <= 0) {
-        failSave('Не сохранено: у товара «' + p.name + '» количество должно быть больше 0.', 'products');
-        return;
-      }
-      if (badNum(p.price)) {
-        failSave('Не сохранено: у товара «' + p.name + '» цена должна быть числом не меньше 0.', 'products');
-        return;
-      }
-      if (badNum(p.discountPct) || p.discountPct > 100) {
-        failSave('Не сохранено: у товара «' + p.name + '» скидка должна быть от 0 до 100 %.', 'products');
+    if (onQuickCreateClient && draft.clientName.trim() && !draft.clientId) {
+      const exists = clients.some(
+        (c) => c.name.toLowerCase() === draft.clientName.trim().toLowerCase()
+      );
+      if (!exists) {
+        const newClient: ClientRecord = {
+          id: makeId('cl'),
+          name: draft.clientName.trim(),
+          phone: draft.clientPhone.trim() || '+7 (900) 000-00-00',
+          vehicles: draft.vehicleModel.trim()
+            ? [
+                {
+                  id: makeId('veh'),
+                  model: draft.vehicleModel.trim(),
+                  plate: draft.vehiclePlate.trim().toUpperCase(),
+                  vin: draft.vehicleVin.trim(),
+                  mileage: draft.mileage || 0,
+                  year: draft.vehicleYear,
+                  body: draft.vehicleBody,
+                },
+              ]
+            : [],
+        };
+        onQuickCreateClient(newClient);
+        onSave({ ...draft, clientId: newClient.id });
         return;
       }
     }
-    setSaveError(null);
     onSave(draft);
   };
 
-  const isDeducting = shouldDeductStock(draft.status);
-  const statusMeta = STATUS_MAP[draft.status];
+  const warehouseProducts = draft.products.filter(
+    (p) => p.stockGroup !== 'order' && p.stockGroup !== 'client'
+  );
+  const orderProducts = draft.products.filter(
+    (p) => p.stockGroup === 'order' || p.stockGroup === 'client'
+  );
+
+  const svcDiscType: DiscountType = draft.serviceDiscountType ?? 'pct';
+  const svcDiscVal = draft.serviceDiscountValue ?? draft.serviceDiscountPct ?? 0;
+  const prodDiscType: DiscountType = draft.productDiscountType ?? 'pct';
+  const prodDiscVal = draft.productDiscountValue ?? draft.productDiscountPct ?? 0;
+  const balanceClient = roundMoney(draft.paidAmount - totals.grandTotal);
+  const respCount = (draft.responsibleIds ?? []).length;
 
   return (
-    <div className="modal-backdrop wo-backdrop" onClick={onClose}>
-      <div
-        className="modal-card wo-modal"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Заказ-наряд №${draft.number}`}
-      >
-        <form onSubmit={handleSubmit} className="wo-form" noValidate>
-          {/* Header */}
-          <div className="wo-header">
-            <div className="wo-title-row">
-              <div className="wo-title-left">
-                <h2>
-                  {draft.number ? `Заказ-наряд №${draft.number}` : 'Новый заказ-наряд'}
-                </h2>
-                <span
-                  className="status-pill"
-                  style={{ backgroundColor: statusMeta.color }}
-                >
-                  {statusMeta.label}
-                </span>
-                <span
-                  className={`stock-mode-badge ${isDeducting ? 'deducted' : 'reserved'}`}
-                  title="При статусах «В работе», «Готов к выдаче», «Закрыт» товары списываются со склада по разнице без дублей. При статусе «Записан» — числятся в заявках."
-                >
-                  {isDeducting
-                    ? 'Списание со склада: да (по разнице)'
-                    : 'В заявке (резерв)'}
-                </span>
-              </div>
-              <div className="wo-title-actions">
+    <>
+      <div className="modal-backdrop" onClick={onClose}>
+        <div className="wo-splus-modal" onClick={(e) => e.stopPropagation()}>
+          {/* HEADER */}
+          <div className="wo-splus-header">
+            <div className="wo-splus-header-left">
+              <h2 className="wo-splus-title">
+                Заказ-наряд №{' '}
+                <input
+                  type="text"
+                  className="wo-number-inline-input"
+                  value={draft.number}
+                  onChange={(e) => updateDraft({ number: e.target.value })}
+                  aria-label="Номер заказ-наряда"
+                />
+              </h2>
+
+              {/* Print 11 forms dropdown */}
+              <div className="orders-dropdown-wrap" ref={printRef}>
                 <button
                   type="button"
-                  className="btn-outline btn-sm"
-                  onClick={() => window.print()}
-                  title="Распечатать заказ-наряд"
+                  className="wo-header-chip-btn"
+                  onClick={() => setPrintMenuOpen((v) => !v)}
+                  title="Печатные формы (11)"
                 >
-                  Печать
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                    <polyline points="6 9 6 2 18 2 18 9" />
+                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                    <rect x="6" y="14" width="12" height="8" />
+                  </svg>
+                  <span>Печать</span>
+                  <span className="caret">▾</span>
                 </button>
-                <button
-                  type="button"
-                  className="modal-close"
-                  onClick={onClose}
-                  aria-label="Закрыть"
-                >
-                  ✕
-                </button>
+                {printMenuOpen && (
+                  <div className="orders-dropdown-menu print-dropdown-menu">
+                    {PRINT_FORMS.map((form) => (
+                      <button
+                        key={form}
+                        type="button"
+                        className="orders-dropdown-item"
+                        onClick={() => {
+                          setPrintMenuOpen(false);
+                          setPrintForm(form);
+                        }}
+                      >
+                        {form}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Meta controls row */}
-            <div className="wo-meta-grid">
-              <label className="wo-field">
+            <div className="wo-splus-header-right">
+              {/* Responsible multi-select */}
+              <div className="orders-dropdown-wrap" ref={respRef}>
+                <button
+                  type="button"
+                  className="wo-resp-btn"
+                  onClick={() => setRespMenuOpen((v) => !v)}
+                >
+                  <span>Ответственных: {respCount}</span>
+                  <span className="caret">▾</span>
+                </button>
+                {respMenuOpen && (
+                  <div className="orders-dropdown-menu resp-dropdown-menu">
+                    <div className="columns-dropdown-title">Ответственные сотрудники</div>
+                    {staff.map((st) => (
+                      <label key={st.id} className="columns-check-item">
+                        <input
+                          type="checkbox"
+                          checked={(draft.responsibleIds ?? []).includes(st.id)}
+                          onChange={() => toggleResponsible(st.id)}
+                        />
+                        <span>
+                          {st.name} <small className="td-muted">({st.role})</small>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="modal-close"
+                onClick={onClose}
+                aria-label="Закрыть заказ-наряд"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+
+          {/* BODY */}
+          <div className="wo-splus-body">
+            {validationErrors.length > 0 && (
+              <div className="wo-validation-banner">
+                Заполните обязательные поля: <strong>{validationErrors.join(', ')}</strong>
+              </div>
+            )}
+
+            {/* Top 5-field strip */}
+            <div className="wo-top-fields-grid">
+              <label className="wo-field-box">
                 <span>Статус</span>
                 <select
                   value={draft.status}
-                  onChange={(e) =>
-                    setDraft({ ...draft, status: e.target.value as StatusId })
-                  }
+                  onChange={(e) => updateDraft({ status: e.target.value as StatusId })}
                 >
-                  {STATUSES.map((s) => (
+                  {settings.statuses.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.label}
                     </option>
@@ -389,968 +548,1191 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 </select>
               </label>
 
-              <label className="wo-field">
-                <span>Начинается с</span>
+              <label className="wo-field-box">
+                <span>Начнется с</span>
                 <input
                   type="datetime-local"
                   value={draft.startDateTime}
-                  onChange={(e) =>
-                    setDraft({ ...draft, startDateTime: e.target.value })
-                  }
+                  onChange={(e) => updateDraft({ startDateTime: e.target.value })}
                 />
               </label>
 
-              <label className="wo-field">
-                <span>Завершается</span>
+              <label className="wo-field-box">
+                <span>Завершится</span>
                 <input
                   type="datetime-local"
                   value={draft.endDateTime}
-                  onChange={(e) =>
-                    setDraft({ ...draft, endDateTime: e.target.value })
-                  }
+                  onChange={(e) => updateDraft({ endDateTime: e.target.value })}
                 />
               </label>
 
-              <label className="wo-field">
-                <span>Пост</span>
+              <label className="wo-field-box">
+                <span>Сложность</span>
                 <select
-                  value={draft.postId}
-                  onChange={(e) =>
-                    setDraft({ ...draft, postId: Number(e.target.value) as 1 | 2 | 3 })
-                  }
+                  value={draft.complexity}
+                  onChange={(e) => updateDraft({ complexity: e.target.value })}
                 >
-                  {POSTS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.master.split(' ')[0]})
+                  <option value="">не выбрано</option>
+                  {settings.complexities.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
                     </option>
                   ))}
                 </select>
               </label>
 
-              <label className="wo-field">
-                <span>Сложность</span>
+              <label className="wo-field-box">
+                <span>Пост</span>
                 <select
-                  value={draft.complexity}
-                  onChange={(e) =>
-                    setDraft({ ...draft, complexity: e.target.value as ComplexityLevel })
-                  }
+                  value={draft.postId}
+                  onChange={(e) => updateDraft({ postId: Number(e.target.value) })}
                 >
-                  <option value="">Не выбрано</option>
-                  <option value="Низкая">Низкая</option>
-                  <option value="Средняя">Средняя</option>
-                  <option value="Высокая">Высокая</option>
+                  {settings.posts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>
 
-            {/* Financial bar */}
-            <div className="wo-finance-bar">
-              <div className="wo-discounts">
-                <label className="wo-inline-field">
-                  <span>Скидка услуги, %</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min={0}
-                    max={100}
-                    value={draft.serviceDiscountPct}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        serviceDiscountPct: clampPct(Number(e.target.value)),
-                      })
-                    }
-                  />
-                </label>
-                <label className="wo-inline-field">
-                  <span>Скидка товары, %</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min={0}
-                    max={100}
-                    value={draft.productDiscountPct}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        productDiscountPct: clampPct(Number(e.target.value)),
-                      })
-                    }
-                  />
-                </label>
-                <label className="wo-inline-field">
-                  <span>Оплачено, ₽</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min={0}
-                    value={draft.paidAmount}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        paidAmount: clampNonNegative(Number(e.target.value)),
-                      })
-                    }
-                  />
-                </label>
-              </div>
-
-              <div className="wo-totals">
-                <div className="wo-total-item">
-                  <span>Услуги</span>
-                  <strong>{formatMoney(totals.servicesTotal)}</strong>
-                </div>
-                <div className="wo-total-item">
-                  <span>Товары</span>
-                  <strong>{formatMoney(totals.productsTotal)}</strong>
-                </div>
-                <div className="wo-total-item">
-                  <span>Сумма заказа</span>
-                  <strong>{formatMoney(totals.grandTotal)}</strong>
-                </div>
-                <div className="wo-total-item wo-total-due">
-                  <span>К оплате</span>
-                  <strong className={totals.balanceDue > 0 ? 'text-danger' : 'text-success'}>
-                    {formatMoney(totals.balanceDue)}
+            {/* Financial strip */}
+            <div className="wo-finance-strip">
+              <div className="wo-finance-left">
+                <div className="wo-balance-block">
+                  <span className="wo-finance-label">Баланс</span>
+                  <strong className={balanceClient < 0 ? 'text-danger' : 'text-success'}>
+                    {formatMoneyExact(balanceClient)}
                   </strong>
                 </div>
-              </div>
-            </div>
 
-            {/* Tabs */}
-            <div className="wo-tabs" role="tablist">
-              {(
-                [
-                  { id: 'client', label: 'Клиент' },
-                  { id: 'services', label: `Услуги (${draft.services.length})` },
-                  { id: 'products', label: `Товары (${draft.products.length})` },
-                  { id: 'quick', label: 'Быстрое' },
-                  {
-                    id: 'recommendations',
-                    label: `Рекомендации (${draft.recommendations.length})`,
-                  },
-                  { id: 'tasks', label: `Задачи (${draft.tasks.length})` },
-                ] as { id: WoTab; label: string }[]
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === t.id}
-                  className={`wo-tab-btn ${activeTab === t.id ? 'active' : ''}`}
-                  onClick={() => setActiveTab(t.id)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {saveError && (
-            <div className="wo-error" role="alert">
-              {saveError}
-            </div>
-          )}
-          {localNotice && <div className="wo-notice">{localNotice}</div>}
-
-          {/* Tab content */}
-          <div className="wo-body">
-            {/* TAB: CLIENT */}
-            {activeTab === 'client' && (
-              <div className="wo-section">
-                <div className="autocomplete-wrap">
-                  <label className="wo-field-label">
-                    Поиск клиента и авто (по госномеру, телефону, имени или VIN — например, <b>С627</b> или <b>А341</b>)
-                  </label>
-                  <div className="autocomplete-row">
-                    <input
-                      type="text"
-                      className="wo-search-input"
-                      placeholder="Введите часть госномера (С627), телефон или имя..."
-                      value={clientQuery}
-                      onFocus={() => setClientDropdownOpen(true)}
-                      onChange={(e) => {
-                        setClientQuery(e.target.value);
-                        setClientDropdownOpen(true);
-                      }}
-                    />
+                <div className="wo-discount-links">
+                  {!showSvcDiscount ? (
                     <button
                       type="button"
-                      className="btn-outline"
-                      onClick={() => setShowNewClientForm((v) => !v)}
+                      className="wo-link-btn"
+                      onClick={() => setShowSvcDiscount(true)}
                     >
-                      {showNewClientForm ? 'Скрыть форму' : '+ Новый клиент'}
+                      + Скидку на услугу
                     </button>
-                  </div>
-                  {clientDropdownOpen && clientMatches.length > 0 && (
-                    <div className="autocomplete-list">
-                      {clientMatches.map(({ client, vehicle }) => (
-                        <button
-                          key={`${client.id}-${vehicle.id}`}
-                          type="button"
-                          className="autocomplete-item"
-                          onClick={() => handleSelectClientVehicle(client, vehicle)}
-                        >
-                          <span className="ac-plate">{vehicle.plate}</span>
-                          <span className="ac-main">
-                            <strong>{client.name}</strong> · {vehicle.model}
-                          </span>
-                          <span className="ac-sub">{client.phone}</span>
-                        </button>
-                      ))}
+                  ) : (
+                    <div className="wo-discount-inline">
+                      <span>Скидка усл.:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={svcDiscVal}
+                        onChange={(e) => {
+                          const v = Math.max(0, Number(e.target.value) || 0);
+                          updateDraft({
+                            serviceDiscountValue: v,
+                            serviceDiscountPct: svcDiscType === 'pct' ? Math.min(100, v) : 0,
+                          });
+                        }}
+                      />
+                      <select
+                        value={svcDiscType}
+                        onChange={(e) => {
+                          const t = e.target.value as DiscountType;
+                          updateDraft({
+                            serviceDiscountType: t,
+                            serviceDiscountPct: t === 'pct' ? Math.min(100, svcDiscVal) : 0,
+                          });
+                        }}
+                      >
+                        <option value="pct">%</option>
+                        <option value="rub">₽</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {!showProdDiscount ? (
+                    <button
+                      type="button"
+                      className="wo-link-btn"
+                      onClick={() => setShowProdDiscount(true)}
+                    >
+                      + Скидку на товар
+                    </button>
+                  ) : (
+                    <div className="wo-discount-inline">
+                      <span>Скидка тов.:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={prodDiscVal}
+                        onChange={(e) => {
+                          const v = Math.max(0, Number(e.target.value) || 0);
+                          updateDraft({
+                            productDiscountValue: v,
+                            productDiscountPct: prodDiscType === 'pct' ? Math.min(100, v) : 0,
+                          });
+                        }}
+                      />
+                      <select
+                        value={prodDiscType}
+                        onChange={(e) => {
+                          const t = e.target.value as DiscountType;
+                          updateDraft({
+                            productDiscountType: t,
+                            productDiscountPct: t === 'pct' ? Math.min(100, prodDiscVal) : 0,
+                          });
+                        }}
+                      >
+                        <option value="pct">%</option>
+                        <option value="rub">₽</option>
+                      </select>
                     </div>
                   )}
                 </div>
+              </div>
 
-                {showNewClientForm && (
-                  <div className="inline-create-box">
-                    <h4>Быстрое создание клиента и автомобиля</h4>
-                    <div className="form-grid-2">
-                      <label className="wo-field">
-                        <span>ФИО или компания *</span>
-                        <input
-                          type="text"
-                          value={newClientName}
-                          onChange={(e) => setNewClientName(e.target.value)}
-                          placeholder="Например, ИП Иванов Иван"
-                        />
-                      </label>
-                      <label className="wo-field">
-                        <span>Телефон</span>
-                        <input
-                          type="tel"
-                          value={newClientPhone}
-                          onChange={(e) => setNewClientPhone(e.target.value)}
-                          placeholder="+7 (900) 000-00-00"
-                        />
-                      </label>
-                      <label className="wo-field">
-                        <span>Марка и модель авто</span>
-                        <input
-                          type="text"
-                          value={newVehicleModel}
-                          onChange={(e) => setNewVehicleModel(e.target.value)}
-                          placeholder="ГАЗель Next"
-                        />
-                      </label>
-                      <label className="wo-field">
-                        <span>Госномер *</span>
-                        <input
-                          type="text"
-                          value={newVehiclePlate}
-                          onChange={(e) => setNewVehiclePlate(e.target.value)}
-                          placeholder="А123ВС52"
-                        />
-                      </label>
-                      <label className="wo-field">
-                        <span>VIN (необязательно)</span>
-                        <input
-                          type="text"
-                          value={newVehicleVin}
-                          onChange={(e) => setNewVehicleVin(e.target.value)}
-                          placeholder="X96..."
-                        />
-                      </label>
-                    </div>
-                    <div style={{ marginTop: 10 }}>
-                      <button
-                        type="button"
-                        className="btn-primary btn-sm"
-                        onClick={handleCreateQuickClient}
-                      >
-                        Создать и выбрать
-                      </button>
-                    </div>
+              <div className="wo-finance-right">
+                <div className="wo-totals-text">
+                  <div className="wo-sum-main">
+                    Сумма заказа: <strong>{formatMoneyExact(totals.grandTotal)}</strong>
                   </div>
-                )}
+                  <div className="wo-sum-due">
+                    К оплате:{' '}
+                    <strong className={totals.balanceDue > 0 ? 'text-danger' : 'text-success'}>
+                      {formatMoneyExact(Math.max(0, totals.balanceDue))}
+                    </strong>
+                    {draft.paidAmount > 0 && (
+                      <span className="wo-paid-pill">
+                        Оплачено: {formatMoneyExact(draft.paidAmount)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-accent wo-pay-btn"
+                  onClick={() => {
+                    setPayAmount(String(Math.max(0, totals.balanceDue)));
+                    setShowPaymentForm((v) => !v);
+                  }}
+                >
+                  ПРИНЯТЬ ОПЛАТУ
+                </button>
+              </div>
+            </div>
 
-                <div className="form-grid-2" style={{ marginTop: 14 }}>
-                  <label className="wo-field">
-                    <span>Клиент</span>
-                    <input
-                      type="text"
-                      value={draft.clientName}
-                      onChange={(e) => setDraft({ ...draft, clientName: e.target.value })}
-                      placeholder="ФИО или организация"
-                    />
-                  </label>
-                  <label className="wo-field">
-                    <span>Телефон</span>
-                    <input
-                      type="tel"
-                      value={draft.clientPhone}
-                      onChange={(e) => setDraft({ ...draft, clientPhone: e.target.value })}
-                      placeholder="+7 (900) 000-00-00"
-                    />
-                  </label>
-                  <label className="wo-field">
-                    <span>Автомобиль</span>
-                    <input
-                      type="text"
-                      value={draft.vehicleModel}
-                      onChange={(e) => setDraft({ ...draft, vehicleModel: e.target.value })}
-                      placeholder="ГАЗ Бизнес / ГАЗель Next"
-                    />
-                  </label>
-                  <label className="wo-field">
-                    <span>Госномер</span>
-                    <input
-                      type="text"
-                      value={draft.vehiclePlate}
-                      onChange={(e) => setDraft({ ...draft, vehiclePlate: e.target.value })}
-                      placeholder="С627АА78"
-                    />
-                  </label>
-                  <label className="wo-field">
-                    <span>VIN</span>
-                    <input
-                      type="text"
-                      value={draft.vehicleVin}
-                      onChange={(e) => setDraft({ ...draft, vehicleVin: e.target.value })}
-                      placeholder="X96..."
-                    />
-                  </label>
-                  <label className="wo-field">
-                    <span>Пробег, км</span>
+            {/* Inline Payment Form */}
+            {showPaymentForm && (
+              <form className="wo-payment-panel" onSubmit={handleAddPayment}>
+                <div className="wo-payment-panel-title">Принять оплату по заказ-наряду № {draft.number}</div>
+                <div className="wo-payment-grid">
+                  <label className="wo-field-box">
+                    <span>Сумма (₽)</span>
                     <input
                       type="number"
-                      step="any"
-                      min={0}
-                      value={draft.mileage}
-                      onChange={(e) =>
-                        setDraft({ ...draft, mileage: clampNonNegative(Number(e.target.value)) })
-                      }
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={payAmount}
+                      onChange={(e) => setPayAmount(e.target.value)}
                     />
                   </label>
+                  <label className="wo-field-box">
+                    <span>Способ оплаты</span>
+                    <select
+                      value={payMethod}
+                      onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                    >
+                      <option value="cash">Наличные</option>
+                      <option value="card">Банковская карта</option>
+                      <option value="cashless">Безналичный расчёт</option>
+                    </select>
+                  </label>
+                  <label className="wo-field-box">
+                    <span>Комментарий</span>
+                    <input
+                      type="text"
+                      placeholder="Например, аванс или закрытие"
+                      value={payComment}
+                      onChange={(e) => setPayComment(e.target.value)}
+                    />
+                  </label>
+                  <div className="wo-payment-submit-wrap">
+                    <button type="submit" className="btn-success">
+                      Зачислить
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setShowPaymentForm(false)}
+                    >
+                      Отмена
+                    </button>
+                  </div>
                 </div>
+                {(draft.payments ?? []).length > 0 && (
+                  <div className="wo-payments-history">
+                    <strong>История оплат:</strong>{' '}
+                    {(draft.payments ?? []).map((p) => (
+                      <span key={p.id} className="wo-payment-tag">
+                        {formatRuDateTime(p.date)} · {PAYMENT_LABELS[p.method]} ·{' '}
+                        {formatMoneyExact(p.amount)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </form>
+            )}
 
-                <label className="wo-field" style={{ marginTop: 12 }}>
-                  <span>Причина обращения / комментарий мастера</span>
-                  <textarea
-                    rows={3}
-                    value={draft.comment}
-                    onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
-                    placeholder="Жалобы клиента, согласованные работы..."
-                  />
-                </label>
+            {/* Tabs bar + right icons */}
+            <div className="wo-tabs-bar">
+              <div className="wo-tabs-list" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'client'}
+                  className={`wo-tab-btn ${activeTab === 'client' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('client')}
+                >
+                  Клиент
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'services'}
+                  className={`wo-tab-btn ${activeTab === 'services' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('services')}
+                >
+                  Услуги ({draft.services.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'products'}
+                  className={`wo-tab-btn ${activeTab === 'products' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('products')}
+                >
+                  Товары ({draft.products.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'recommendations'}
+                  className={`wo-tab-btn ${activeTab === 'recommendations' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('recommendations')}
+                >
+                  Рекомендации{draft.recommendations.length > 0 ? ` (${draft.recommendations.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'tasks'}
+                  className={`wo-tab-btn ${activeTab === 'tasks' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('tasks')}
+                >
+                  Задачи{draft.tasks.length > 0 ? ` (${draft.tasks.length})` : ''}
+                </button>
+              </div>
+
+              <div className="wo-tabs-icons">
+                <button
+                  type="button"
+                  className="icon-action-btn"
+                  title="Фотоотчёт осмотра"
+                  onClick={() =>
+                    setInfoNotice('Фотоотчёт: в боевой версии сюда прикрепляются фото дефектовки с телефона мастера.')
+                  }
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className="icon-action-btn"
+                  title="Отправить заказ-наряд на Email"
+                  onClick={() =>
+                    setInfoNotice('Отправка на Email: в боевой версии отправляет PDF заказ-наряда клиенту в один клик.')
+                  }
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                    <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                    <polyline points="22,6 12,13 2,6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {infoNotice && (
+              <div className="wo-info-notice">
+                <span>{infoNotice}</span>
+                <button type="button" onClick={() => setInfoNotice(null)}>
+                  ✕
+                </button>
               </div>
             )}
 
-            {/* TAB: SERVICES */}
-            {activeTab === 'services' && (
-              <div className="wo-section">
-                <div className="autocomplete-wrap">
-                  <label className="wo-field-label">
-                    + Добавить услугу (попробуйте: <b>т.о</b>, <b>колод</b>, <b>стартер</b> — связанные товары подтянутся автоматически)
-                  </label>
-                  <input
-                    type="text"
-                    className="wo-search-input"
-                    placeholder="Начните вводить название услуги..."
-                    value={serviceQuery}
-                    onFocus={() => setServiceDropdownOpen(true)}
-                    onChange={(e) => {
-                      setServiceQuery(e.target.value);
-                      setServiceDropdownOpen(true);
-                    }}
-                  />
-                  {serviceDropdownOpen && serviceMatches.length > 0 && (
-                    <div className="autocomplete-list">
-                      {serviceMatches.map((svc) => {
-                        const linkedCount =
-                          svc.linkedProducts.length + svc.consumables.length;
-                        return (
+            {/* TAB 1: КЛИЕНТ */}
+            {activeTab === 'client' && (
+              <div className="wo-tab-content">
+                <div className="wo-client-grid-4">
+                  <div className="wo-field-box wo-autocomplete-wrap">
+                    <span>ФИО / Контрагент</span>
+                    <input
+                      type="text"
+                      placeholder="Начните вводить имя или выберите..."
+                      value={draft.clientName}
+                      onFocus={() => setClientDropdownOpen(true)}
+                      onChange={(e) => {
+                        updateDraft({ clientName: e.target.value, clientId: undefined });
+                        setClientDropdownOpen(true);
+                      }}
+                    />
+                    {clientDropdownOpen && matchingClients.length > 0 && (
+                      <div className="wo-autocomplete-list">
+                        {matchingClients.map((c) => (
                           <button
-                            key={svc.id}
+                            key={c.id}
                             type="button"
-                            className="autocomplete-item"
-                            onClick={() => handleAddService(svc)}
+                            className="wo-autocomplete-item"
+                            onClick={() => selectClientAndVehicle(c, 0)}
                           >
-                            <span className="ac-main">
-                              <strong>{svc.name}</strong>
-                              <span className="ac-cat">{svc.category}</span>
-                            </span>
-                            <span className="ac-right">
-                              {linkedCount > 0 && (
-                                <span className="badge-link">+{linkedCount} поз.</span>
-                              )}
-                              <strong>{formatMoney(svc.price)}</strong>
+                            <strong>{c.name}</strong>
+                            <span>
+                              {c.phone}
+                              {c.vehicles[0] ? ` · ${c.vehicles[0].model} (${c.vehicles[0].plate})` : ''}
                             </span>
                           </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                        ))}
+                        <button
+                          type="button"
+                          className="wo-autocomplete-close"
+                          onClick={() => setClientDropdownOpen(false)}
+                        >
+                          Скрыть список
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="wo-field-box">
+                    <span>Телефон</span>
+                    <input
+                      type="tel"
+                      placeholder="+7 (900) 000-00-00"
+                      value={draft.clientPhone}
+                      onChange={(e) => updateDraft({ clientPhone: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="wo-field-box">
+                    <span>Дисконтная карта</span>
+                    <select
+                      value={draft.discountCard ?? ''}
+                      onChange={(e) => handleDiscountCardChange(e.target.value)}
+                    >
+                      <option value="">Карта не выбрана</option>
+                      {settings.discountCards.map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name} ({c.discountPct}%)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="wo-field-box">
+                    <span>Реклама</span>
+                    <select
+                      value={draft.adSource ?? ''}
+                      onChange={(e) => updateDraft({ adSource: e.target.value })}
+                    >
+                      <option value="">не выбрано</option>
+                      {settings.adSources.map((ad) => (
+                        <option key={ad} value={ad}>
+                          {ad}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
 
-                {draft.services.length === 0 ? (
-                  <div className="empty-box">
-                    Услуги ещё не добавлены. Выберите услугу из поиска выше или на вкладке «Быстрое».
+                <div className="wo-vehicle-grid-6">
+                  <label className="wo-field-box wo-span-2">
+                    <span>Марка и модель</span>
+                    <input
+                      type="text"
+                      placeholder="ГАЗель Next / Валдай 33106"
+                      value={draft.vehicleModel}
+                      onChange={(e) => updateDraft({ vehicleModel: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="wo-field-box">
+                    <span>Год</span>
+                    <input
+                      type="text"
+                      placeholder="2022"
+                      value={draft.vehicleYear ?? ''}
+                      onChange={(e) => updateDraft({ vehicleYear: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="wo-field-box">
+                    <span>Гос. номер</span>
+                    <input
+                      type="text"
+                      placeholder="А341КМ52"
+                      value={draft.vehiclePlate}
+                      onChange={(e) => updateDraft({ vehiclePlate: e.target.value.toUpperCase() })}
+                    />
+                  </label>
+
+                  <label className="wo-field-box">
+                    <span>Пробег</span>
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="120000"
+                      value={draft.mileage || ''}
+                      onChange={(e) => updateDraft({ mileage: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </label>
+
+                  <label className="wo-field-box">
+                    <span>VIN</span>
+                    <input
+                      type="text"
+                      placeholder="X96DEMO..."
+                      value={draft.vehicleVin}
+                      onChange={(e) => updateDraft({ vehicleVin: e.target.value.toUpperCase() })}
+                    />
+                  </label>
+
+                  <label className="wo-field-box">
+                    <span>Кузов</span>
+                    <input
+                      type="text"
+                      placeholder="Фургон / Борт"
+                      value={draft.vehicleBody ?? ''}
+                      onChange={(e) => updateDraft({ vehicleBody: e.target.value })}
+                    />
+                  </label>
+                </div>
+
+                <label className="wo-field-box" style={{ marginTop: 12 }}>
+                  <span>Комментарий</span>
+                  <textarea
+                    rows={3}
+                    placeholder="Комментарий к заказ-наряду..."
+                    value={draft.comment}
+                    onChange={(e) => updateDraft({ comment: e.target.value })}
+                  />
+                </label>
+
+                {showAppealReason && (
+                  <label className="wo-field-box" style={{ marginTop: 10 }}>
+                    <span>Причина обращения</span>
+                    <input
+                      type="text"
+                      placeholder="Со слов клиента..."
+                      value={draft.appealReason ?? ''}
+                      onChange={(e) => updateDraft({ appealReason: e.target.value })}
+                    />
+                  </label>
+                )}
+
+                {showRecText && (
+                  <label className="wo-field-box" style={{ marginTop: 10 }}>
+                    <span>Текстовые рекомендации</span>
+                    <textarea
+                      rows={2}
+                      placeholder="Рекомендации по итогам осмотра..."
+                      value={draft.recommendationsText ?? ''}
+                      onChange={(e) => updateDraft({ recommendationsText: e.target.value })}
+                    />
+                  </label>
+                )}
+
+                <div className="wo-client-bottom-row">
+                  <div className="wo-extra-links">
+                    <button
+                      type="button"
+                      className="wo-link-btn"
+                      onClick={() => setShowAppealReason((v) => !v)}
+                    >
+                      {showAppealReason ? '− Скрыть причину' : '+ Причина'}
+                    </button>
+                    <button
+                      type="button"
+                      className="wo-link-btn"
+                      onClick={() => setShowRecText((v) => !v)}
+                    >
+                      {showRecText ? '− Скрыть рекомендации' : '+ Рекомендации'}
+                    </button>
                   </div>
-                ) : (
-                  <div className="table-scroll">
-                    <table className="crm-table compact-table">
-                      <thead>
-                        <tr>
-                          <th>Наименование услуги</th>
-                          <th>Исполнитель</th>
-                          <th style={{ width: 72 }}>Кол-во</th>
-                          <th style={{ width: 100 }}>Цена, ₽</th>
-                          <th style={{ width: 76 }}>Скидка %</th>
-                          <th style={{ width: 105 }}>Сумма</th>
-                          <th style={{ width: 42 }}></th>
+
+                  <div className="wo-toggles-row">
+                    <label className="wo-switch-label">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.remindVisit)}
+                        onChange={(e) => updateDraft({ remindVisit: e.target.checked })}
+                      />
+                      <span>Напомнить о визите</span>
+                    </label>
+                    <label className="wo-switch-label">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.askReview)}
+                        onChange={(e) => updateDraft({ askReview: e.target.checked })}
+                      />
+                      <span>Взять отзыв</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: УСЛУГИ */}
+            {activeTab === 'services' && (
+              <div className="wo-tab-content">
+                <div className="wo-tab-toolbar">
+                  <div className="wo-catalog-search-wrap">
+                    <input
+                      type="text"
+                      className="orders-filter-input"
+                      placeholder="Поиск услуги из справочника (автодобавит связанные запчасти)..."
+                      value={svcSearch}
+                      onChange={(e) => setSvcSearch(e.target.value)}
+                    />
+                    {filteredServicesCatalog.length > 0 && (
+                      <div className="wo-autocomplete-list">
+                        {filteredServicesCatalog.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className="wo-autocomplete-item"
+                            onClick={() => handleAddCatalogService(s)}
+                          >
+                            <strong>{s.name}</strong>
+                            <span>
+                              {s.category} · {formatMoneyExact(s.price)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-accent"
+                    onClick={handleAddQuickService}
+                  >
+                    + Быстрая услуга
+                  </button>
+                </div>
+
+                <div className="wo-lines-table-wrap">
+                  <table className="wo-lines-table">
+                    <thead>
+                      <tr>
+                        <th style={{ minWidth: 220 }}>Наименование</th>
+                        <th style={{ minWidth: 165 }}>Исполнитель</th>
+                        <th style={{ width: 92 }}>Кол-во</th>
+                        <th style={{ width: 112 }}>Цена (₽)</th>
+                        <th style={{ width: 120 }} className="th-num">Сумма</th>
+                        <th style={{ width: 42 }} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draft.services.map((s) => (
+                        <tr key={s.id}>
+                          <td>
+                            <input
+                              type="text"
+                              className="wo-cell-input"
+                              value={s.name}
+                              onChange={(e) => updateServiceLine(s.id, { name: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <select
+                              className="wo-cell-input"
+                              value={s.executorId}
+                              onChange={(e) => {
+                                const st = staff.find((x) => x.id === e.target.value);
+                                updateServiceLine(s.id, {
+                                  executorId: e.target.value,
+                                  executorName: st?.name ?? '',
+                                });
+                              }}
+                            >
+                              <option value="">Не назначен</option>
+                              {staff.map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  {st.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              className="wo-cell-input td-num"
+                              value={s.qty}
+                              onChange={(e) =>
+                                updateServiceLine(s.id, { qty: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="wo-cell-input td-num"
+                              value={s.price}
+                              onChange={(e) =>
+                                updateServiceLine(s.id, { price: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                            />
+                          </td>
+                          <td className="td-num td-bold">
+                            {formatMoneyExact(calcLineTotal(s.qty, s.price, s.discountPct))}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="icon-action-btn danger"
+                              title="Удалить услугу"
+                              onClick={() => removeServiceLine(s.id)}
+                            >
+                              ✕
+                            </button>
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {draft.services.map((line) => (
-                          <tr key={line.id}>
-                            <td className="td-bold">{line.name}</td>
+                      ))}
+                      {draft.services.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="empty-row">
+                            Услуги ещё не добавлены — воспользуйтесь поиском или кнопкой «+ Быстрая услуга»
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="wo-tab-subtotal">
+                  Итого за услуги: <strong>{formatMoneyExact(totals.servicesTotal)}</strong>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: ТОВАРЫ */}
+            {activeTab === 'products' && (
+              <div className="wo-tab-content">
+                <div className="wo-tab-toolbar">
+                  <div className="wo-catalog-search-wrap">
+                    <input
+                      type="text"
+                      className="orders-filter-input"
+                      placeholder="Поиск товара со склада по названию или артикулу..."
+                      value={prodSearch}
+                      onChange={(e) => setProdSearch(e.target.value)}
+                    />
+                    {filteredWarehouseCatalog.length > 0 && (
+                      <div className="wo-autocomplete-list">
+                        {filteredWarehouseCatalog.map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            className="wo-autocomplete-item"
+                            onClick={() => handleAddWarehouseProduct(w)}
+                          >
+                            <strong>{w.name}</strong>
+                            <span>
+                              {w.oem} · Ост.: {w.stockQty} {w.unit} · {formatMoneyExact(w.salePrice)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="wo-prod-quick-btns">
+                    <button
+                      type="button"
+                      className="btn-accent"
+                      onClick={() => handleAddQuickProduct('warehouse')}
+                    >
+                      + Быстрый товар
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => handleAddQuickProduct('order')}
+                    >
+                      + Под заказ
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => handleAddQuickProduct('client')}
+                    >
+                      + Товар клиента
+                    </button>
+                  </div>
+                </div>
+
+                {/* Section A: Товары со склада */}
+                <div className="wo-subtable-heading">
+                  Товары со склада ({warehouseProducts.length})
+                </div>
+                <div className="wo-lines-table-wrap">
+                  <table className="wo-lines-table">
+                    <thead>
+                      <tr>
+                        <th style={{ minWidth: 210 }}>Наименование</th>
+                        <th style={{ minWidth: 115 }}>Артикул</th>
+                        <th style={{ minWidth: 120 }}>Склад</th>
+                        <th style={{ width: 88 }}>Кол-во</th>
+                        <th style={{ width: 108 }}>Цена (₽)</th>
+                        <th style={{ width: 116 }} className="th-num">Всего</th>
+                        <th style={{ width: 42 }} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {warehouseProducts.map((p) => (
+                        <tr key={p.id}>
+                          <td>
+                            <input
+                              type="text"
+                              className="wo-cell-input"
+                              value={p.name}
+                              onChange={(e) => updateProductLine(p.id, { name: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              className="wo-cell-input td-mono"
+                              value={p.oem}
+                              onChange={(e) => updateProductLine(p.id, { oem: e.target.value })}
+                            />
+                          </td>
+                          <td className="td-muted">{p.warehouse || 'Основной склад'}</td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              className="wo-cell-input td-num"
+                              value={p.qty}
+                              onChange={(e) =>
+                                updateProductLine(p.id, { qty: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="wo-cell-input td-num"
+                              value={p.price}
+                              onChange={(e) =>
+                                updateProductLine(p.id, { price: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                            />
+                          </td>
+                          <td className="td-num td-bold">
+                            {formatMoneyExact(calcLineTotal(p.qty, p.price, p.discountPct))}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="icon-action-btn danger"
+                              title="Удалить позицию"
+                              onClick={() => removeProductLine(p.id)}
+                            >
+                              ✕
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {warehouseProducts.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="empty-row">
+                            Товары со склада не добавлены
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Section B: Товары под заказ и товар клиента */}
+                <div className="wo-subtable-heading" style={{ marginTop: 16 }}>
+                  Товары под заказ ({orderProducts.length})
+                </div>
+                <div className="wo-lines-table-wrap">
+                  <table className="wo-lines-table">
+                    <thead>
+                      <tr>
+                        <th style={{ minWidth: 210 }}>Наименование</th>
+                        <th style={{ minWidth: 115 }}>Артикул</th>
+                        <th style={{ minWidth: 120 }}>Статус / Склад</th>
+                        <th style={{ width: 88 }}>Кол-во</th>
+                        <th style={{ width: 108 }}>Цена (₽)</th>
+                        <th style={{ width: 116 }} className="th-num">Всего</th>
+                        <th style={{ width: 42 }} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {orderProducts.map((p) => (
+                        <tr key={p.id}>
+                          <td>
+                            <input
+                              type="text"
+                              className="wo-cell-input"
+                              value={p.name}
+                              onChange={(e) => updateProductLine(p.id, { name: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="text"
+                              className="wo-cell-input td-mono"
+                              value={p.oem}
+                              onChange={(e) => updateProductLine(p.id, { oem: e.target.value })}
+                            />
+                          </td>
+                          <td className="td-muted">
+                            {p.stockGroup === 'client' ? 'Товар клиента' : p.warehouse || 'Под заказ'}
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              className="wo-cell-input td-num"
+                              value={p.qty}
+                              onChange={(e) =>
+                                updateProductLine(p.id, { qty: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="wo-cell-input td-num"
+                              value={p.price}
+                              onChange={(e) =>
+                                updateProductLine(p.id, { price: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                            />
+                          </td>
+                          <td className="td-num td-bold">
+                            {formatMoneyExact(calcLineTotal(p.qty, p.price, p.discountPct))}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="icon-action-btn danger"
+                              title="Удалить позицию"
+                              onClick={() => removeProductLine(p.id)}
+                            >
+                              ✕
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {orderProducts.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="empty-row">
+                            Товаров под заказ или товаров клиента нет
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="wo-tab-subtotal">
+                  Итого за товары: <strong>{formatMoneyExact(totals.productsTotal)}</strong>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: РЕКОМЕНДАЦИИ */}
+            {activeTab === 'recommendations' && (
+              <div className="wo-tab-content">
+                <div className="wo-tab-toolbar">
+                  <div className="wo-prod-quick-btns">
+                    <button
+                      type="button"
+                      className="btn-accent"
+                      onClick={() => handleAddRecommendation('product')}
+                    >
+                      + Товар
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => handleAddRecommendation('service')}
+                    >
+                      + Услуга
+                    </button>
+                  </div>
+                </div>
+
+                <div className="wo-lines-table-wrap">
+                  <table className="wo-lines-table">
+                    <thead>
+                      <tr>
+                        <th style={{ minWidth: 230 }}>Наименование</th>
+                        <th style={{ width: 120 }}>Сторона</th>
+                        <th style={{ width: 115 }}>Тип</th>
+                        <th style={{ width: 120 }}>Срочность</th>
+                        <th style={{ width: 110 }}>Цена (₽)</th>
+                        <th style={{ width: 42 }} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draft.recommendations.map((r) => (
+                        <tr key={r.id}>
+                          <td>
+                            <input
+                              type="text"
+                              className="wo-cell-input"
+                              value={r.text}
+                              onChange={(e) => updateRecommendation(r.id, { text: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <select
+                              className="wo-cell-input"
+                              value={r.side ?? ''}
+                              onChange={(e) =>
+                                updateRecommendation(r.id, {
+                                  side: e.target.value as '' | 'left' | 'right',
+                                })
+                              }
+                            >
+                              <option value="">—</option>
+                              <option value="left">Слева</option>
+                              <option value="right">Справа</option>
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              className="wo-cell-input"
+                              value={r.recType ?? 'service'}
+                              onChange={(e) =>
+                                updateRecommendation(r.id, {
+                                  recType: e.target.value as 'product' | 'service',
+                                })
+                              }
+                            >
+                              <option value="service">Услуга</option>
+                              <option value="product">Товар</option>
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              className="wo-cell-input"
+                              value={r.urgency ?? 'Средняя'}
+                              onChange={(e) =>
+                                updateRecommendation(r.id, {
+                                  urgency: e.target.value as 'Низкая' | 'Средняя' | 'Срочно',
+                                })
+                              }
+                            >
+                              <option value="Низкая">Низкая</option>
+                              <option value="Средняя">Средняя</option>
+                              <option value="Срочно">Срочно</option>
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min="0"
+                              className="wo-cell-input td-num"
+                              value={r.price ?? 0}
+                              onChange={(e) =>
+                                updateRecommendation(r.id, {
+                                  price: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                            />
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="icon-action-btn danger"
+                              onClick={() =>
+                                updateDraft({
+                                  recommendations: draft.recommendations.filter((x) => x.id !== r.id),
+                                })
+                              }
+                            >
+                              ✕
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {draft.recommendations.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="empty-row">
+                            Нет данных — добавьте рекомендованный товар или услугу
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 5: ЗАДАЧИ */}
+            {activeTab === 'tasks' && (
+              <div className="wo-tab-content">
+                <div className="wo-tab-toolbar">
+                  <button type="button" className="btn-accent" onClick={handleAddTask}>
+                    + Добавить задачу
+                  </button>
+                </div>
+
+                <div className="wo-lines-table-wrap">
+                  <table className="wo-lines-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 140 }}>Дата создания</th>
+                        <th style={{ minWidth: 210 }}>Наименование</th>
+                        <th style={{ width: 130 }}>Статус</th>
+                        <th style={{ width: 82 }}>Кол-во</th>
+                        <th style={{ width: 100 }}>Цена (₽)</th>
+                        <th style={{ width: 110 }} className="th-num">Сумма</th>
+                        <th style={{ width: 42 }} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {draft.tasks.map((t) => {
+                        const tSum = calcLineTotal(t.qty ?? 1, t.price ?? 0, 0);
+                        return (
+                          <tr key={t.id}>
+                            <td className="td-muted">{formatRuDateTime(t.createdAt)}</td>
+                            <td>
+                              <input
+                                type="text"
+                                className="wo-cell-input"
+                                value={t.title}
+                                onChange={(e) => updateTask(t.id, { title: e.target.value })}
+                              />
+                            </td>
                             <td>
                               <select
-                                className="cell-input"
-                                value={line.executorId}
+                                className="wo-cell-input"
+                                value={t.status ?? (t.done ? 'Выполнена' : 'Новая')}
                                 onChange={(e) => {
-                                  const st = staff.find((s) => s.id === e.target.value);
-                                  setDraft({
-                                    ...draft,
-                                    services: draft.services.map((s) =>
-                                      s.id === line.id
-                                        ? {
-                                            ...s,
-                                            executorId: e.target.value,
-                                            executorName: st?.name ?? 'Не назначен',
-                                          }
-                                        : s
-                                    ),
-                                  });
+                                  const st = e.target.value as 'Новая' | 'В работе' | 'Выполнена';
+                                  updateTask(t.id, { status: st, done: st === 'Выполнена' });
                                 }}
                               >
-                                <option value="">Не назначен</option>
-                                {staff.map((st) => (
-                                  <option key={st.id} value={st.id}>
-                                    {st.name}
-                                  </option>
-                                ))}
+                                <option value="Новая">Новая</option>
+                                <option value="В работе">В работе</option>
+                                <option value="Выполнена">Выполнена</option>
                               </select>
                             </td>
                             <td>
                               <input
                                 type="number"
-                                step="any"
-                                className="cell-input"
-                                min={0.1}
-                                value={line.qty}
+                                min="1"
+                                className="wo-cell-input td-num"
+                                value={t.qty ?? 1}
                                 onChange={(e) =>
-                                  setDraft({
-                                    ...draft,
-                                    services: draft.services.map((s) =>
-                                      s.id === line.id
-                                        ? { ...s, qty: clampNonNegative(Number(e.target.value)) }
-                                        : s
-                                    ),
-                                  })
+                                  updateTask(t.id, { qty: Math.max(0, Number(e.target.value) || 0) })
                                 }
                               />
                             </td>
                             <td>
                               <input
                                 type="number"
-                                step="any"
-                                className="cell-input"
-                                min={0}
-                                value={line.price}
+                                min="0"
+                                className="wo-cell-input td-num"
+                                value={t.price ?? 0}
                                 onChange={(e) =>
-                                  setDraft({
-                                    ...draft,
-                                    services: draft.services.map((s) =>
-                                      s.id === line.id
-                                        ? { ...s, price: clampNonNegative(Number(e.target.value)) }
-                                        : s
-                                    ),
-                                  })
+                                  updateTask(t.id, { price: Math.max(0, Number(e.target.value) || 0) })
                                 }
                               />
                             </td>
-                            <td>
-                              <input
-                                type="number"
-                                step="any"
-                                className="cell-input"
-                                min={0}
-                                max={100}
-                                value={line.discountPct}
-                                onChange={(e) =>
-                                  setDraft({
-                                    ...draft,
-                                    services: draft.services.map((s) =>
-                                      s.id === line.id
-                                        ? { ...s, discountPct: clampPct(Number(e.target.value)) }
-                                        : s
-                                    ),
-                                  })
-                                }
-                              />
-                            </td>
-                            <td className="td-num">
-                              {formatMoney(calcLineTotal(line.qty, line.price, line.discountPct))}
-                            </td>
+                            <td className="td-num td-bold">{formatMoneyExact(tSum)}</td>
                             <td>
                               <button
                                 type="button"
-                                className="icon-danger-btn"
-                                title="Удалить услугу"
+                                className="icon-action-btn danger"
                                 onClick={() =>
-                                  setDraft({
-                                    ...draft,
-                                    services: draft.services.filter((s) => s.id !== line.id),
-                                  })
+                                  updateDraft({ tasks: draft.tasks.filter((x) => x.id !== t.id) })
                                 }
                               >
                                 ✕
                               </button>
                             </td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* TAB: PRODUCTS */}
-            {activeTab === 'products' && (
-              <div className="wo-section">
-                <div className="autocomplete-wrap">
-                  <label className="wo-field-label">
-                    + Добавить товар со склада вручную (название или OEM)
-                  </label>
-                  <input
-                    type="text"
-                    className="wo-search-input"
-                    placeholder="Например: масло, фильтр, колодки..."
-                    value={productQuery}
-                    onFocus={() => setProductDropdownOpen(true)}
-                    onChange={(e) => {
-                      setProductQuery(e.target.value);
-                      setProductDropdownOpen(true);
-                    }}
-                  />
-                  {productDropdownOpen && productMatches.length > 0 && (
-                    <div className="autocomplete-list">
-                      {productMatches.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className="autocomplete-item"
-                          onClick={() => handleAddProductManual(item)}
-                        >
-                          <span className="ac-main">
-                            <strong>{item.name}</strong>
-                            <span className="ac-cat">{item.oem}</span>
-                          </span>
-                          <span className="ac-right">
-                            <span className="ac-stock">
-                              Ост: {formatQty(item.stockQty)} {item.unit}
-                            </span>
-                            <strong>{formatMoney(item.salePrice)}</strong>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {draft.products.length === 0 ? (
-                  <div className="empty-box">
-                    Товаров пока нет. Добавьте услугу с привязанными запчастями (например, «Т.О.») или выберите товар со склада выше.
-                  </div>
-                ) : (
-                  <div className="table-scroll">
-                    <table className="crm-table compact-table">
-                      <thead>
+                        );
+                      })}
+                      {draft.tasks.length === 0 && (
                         <tr>
-                          <th>Наименование</th>
-                          <th>OEM</th>
-                          <th>Склад</th>
-                          <th style={{ width: 80 }}>Кол-во</th>
-                          <th>Ед.</th>
-                          <th style={{ width: 95 }}>Цена, ₽</th>
-                          <th style={{ width: 70 }}>Ск. %</th>
-                          <th style={{ width: 100 }}>Сумма</th>
-                          <th style={{ width: 40 }}></th>
+                          <td colSpan={7} className="empty-row">
+                            Нет данных — добавьте задачу по этому заказ-наряду
+                          </td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {draft.products.map((line) => {
-                          const wh = warehouse.find((w) => w.id === line.itemId);
-                          return (
-                            <tr key={line.id}>
-                              <td>
-                                <div className="td-bold">{line.name}</div>
-                                <div className="line-meta-row">
-                                  <span
-                                    className={`source-badge source-${line.source}`}
-                                  >
-                                    {line.sourceLabel ||
-                                      (line.source === 'manual' ? 'вручную' : 'из услуги')}
-                                  </span>
-                                  {wh && (
-                                    <span className="stock-hint">
-                                      На складе: {formatQty(wh.stockQty)} {wh.unit}
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="td-mono td-oem">{line.oem || '—'}</td>
-                              <td className="td-muted">{line.warehouse}</td>
-                              <td>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  className="cell-input"
-                                  min={0}
-                                  value={line.qty}
-                                  onChange={(e) =>
-                                    setDraft({
-                                      ...draft,
-                                      products: draft.products.map((p) =>
-                                        p.id === line.id
-                                          ? {
-                                              ...p,
-                                              qty: roundQty(
-                                                clampNonNegative(Number(e.target.value))
-                                              ),
-                                            }
-                                          : p
-                                      ),
-                                    })
-                                  }
-                                />
-                              </td>
-                              <td>{line.unit}</td>
-                              <td>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  className="cell-input"
-                                  min={0}
-                                  value={line.price}
-                                  onChange={(e) =>
-                                    setDraft({
-                                      ...draft,
-                                      products: draft.products.map((p) =>
-                                        p.id === line.id
-                                          ? {
-                                              ...p,
-                                              price: clampNonNegative(Number(e.target.value)),
-                                            }
-                                          : p
-                                      ),
-                                    })
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  className="cell-input"
-                                  min={0}
-                                  max={100}
-                                  value={line.discountPct}
-                                  onChange={(e) =>
-                                    setDraft({
-                                      ...draft,
-                                      products: draft.products.map((p) =>
-                                        p.id === line.id
-                                          ? {
-                                              ...p,
-                                              discountPct: clampPct(Number(e.target.value)),
-                                            }
-                                          : p
-                                      ),
-                                    })
-                                  }
-                                />
-                              </td>
-                              <td className="td-num">
-                                {formatMoney(calcLineTotal(line.qty, line.price, line.discountPct))}
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className="icon-danger-btn"
-                                  title="Удалить товар"
-                                  onClick={() =>
-                                    setDraft({
-                                      ...draft,
-                                      products: draft.products.filter((p) => p.id !== line.id),
-                                    })
-                                  }
-                                >
-                                  ✕
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* TAB: QUICK ACCESS */}
-            {activeTab === 'quick' && (
-              <div className="wo-section">
-                <h4 className="quick-heading">Быстрые услуги</h4>
-                <div className="quick-grid">
-                  {quickServices.map((svc) => (
-                    <button
-                      key={svc.id}
-                      type="button"
-                      className="quick-tile"
-                      onClick={() => handleAddService(svc)}
-                    >
-                      <span className="qt-title">{svc.name}</span>
-                      <span className="qt-meta">
-                        {formatMoney(svc.price)}
-                        {svc.linkedProducts.length + svc.consumables.length > 0 &&
-                          ` · +${svc.linkedProducts.length + svc.consumables.length} поз.`}
-                      </span>
-                    </button>
-                  ))}
+                      )}
+                    </tbody>
+                  </table>
                 </div>
-
-                <h4 className="quick-heading" style={{ marginTop: 18 }}>
-                  Быстрые товары и расходники
-                </h4>
-                <div className="quick-grid">
-                  {quickProducts.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="quick-tile quick-tile-item"
-                      onClick={() => handleAddProductManual(item)}
-                    >
-                      <span className="qt-title">{item.name}</span>
-                      <span className="qt-meta">
-                        {formatMoney(item.salePrice)} · Ост: {formatQty(item.stockQty)} {item.unit}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* TAB: RECOMMENDATIONS */}
-            {activeTab === 'recommendations' && (
-              <div className="wo-section">
-                <div className="inline-add-row">
-                  <input
-                    type="text"
-                    className="wo-search-input"
-                    placeholder="Например: заменить передние колодки через 10 000 км..."
-                    value={newRecText}
-                    onChange={(e) => setNewRecText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddRecommendation();
-                      }
-                    }}
-                  />
-                  <label className="checkbox-inline">
-                    <input
-                      type="checkbox"
-                      checked={newRecRemind}
-                      onChange={(e) => setNewRecRemind(e.target.checked)}
-                    />
-                    <span>Напомнить клиенту</span>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn-primary btn-sm"
-                    onClick={handleAddRecommendation}
-                  >
-                    + Добавить
-                  </button>
-                </div>
-
-                {draft.recommendations.length === 0 ? (
-                  <div className="empty-box">Рекомендаций по следующим работам пока нет.</div>
-                ) : (
-                  <div className="checklist">
-                    {draft.recommendations.map((rec) => (
-                      <div key={rec.id} className="checklist-item">
-                        <label className="checklist-main">
-                          <input
-                            type="checkbox"
-                            checked={rec.done}
-                            onChange={() =>
-                              setDraft({
-                                ...draft,
-                                recommendations: draft.recommendations.map((r) =>
-                                  r.id === rec.id ? { ...r, done: !r.done } : r
-                                ),
-                              })
-                            }
-                          />
-                          <span className={rec.done ? 'line-through' : ''}>{rec.text}</span>
-                        </label>
-                        <div className="checklist-actions">
-                          {rec.remindClient && (
-                            <span className="pill-remind">Напомнить клиенту</span>
-                          )}
-                          <button
-                            type="button"
-                            className="icon-danger-btn"
-                            onClick={() =>
-                              setDraft({
-                                ...draft,
-                                recommendations: draft.recommendations.filter(
-                                  (r) => r.id !== rec.id
-                                ),
-                              })
-                            }
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* TAB: TASKS */}
-            {activeTab === 'tasks' && (
-              <div className="wo-section">
-                <div className="inline-add-row">
-                  <input
-                    type="text"
-                    className="wo-search-input"
-                    placeholder="Например: согласовать стоимость ремонта с клиентом..."
-                    value={newTaskTitle}
-                    onChange={(e) => setNewTaskTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddTask();
-                      }
-                    }}
-                  />
-                  <select
-                    className="post-select"
-                    value={newTaskAssigneeId}
-                    onChange={(e) => setNewTaskAssigneeId(e.target.value)}
-                  >
-                    {staff.map((st) => (
-                      <option key={st.id} value={st.id}>
-                        {st.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn-primary btn-sm"
-                    onClick={handleAddTask}
-                  >
-                    + Задача
-                  </button>
-                </div>
-
-                {draft.tasks.length === 0 ? (
-                  <div className="empty-box">Задач по заказ-наряду пока нет.</div>
-                ) : (
-                  <div className="checklist">
-                    {draft.tasks.map((tsk) => (
-                      <div key={tsk.id} className="checklist-item">
-                        <label className="checklist-main">
-                          <input
-                            type="checkbox"
-                            checked={tsk.done}
-                            onChange={() =>
-                              setDraft({
-                                ...draft,
-                                tasks: draft.tasks.map((t) =>
-                                  t.id === tsk.id ? { ...t, done: !t.done } : t
-                                ),
-                              })
-                            }
-                          />
-                          <span className={tsk.done ? 'line-through' : ''}>{tsk.title}</span>
-                        </label>
-                        <div className="checklist-actions">
-                          <span className="pill-assignee">{tsk.assigneeName}</span>
-                          <button
-                            type="button"
-                            className="icon-danger-btn"
-                            onClick={() =>
-                              setDraft({
-                                ...draft,
-                                tasks: draft.tasks.filter((t) => t.id !== tsk.id),
-                              })
-                            }
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>
 
-          {/* Footer */}
-          <div className="wo-footer">
-            <div>
-              {onDelete && draft.id && (
-                !confirmDelete ? (
+          {/* STICKY FOOTER */}
+          <div className="wo-splus-footer">
+            {onDelete && initialOrder && (
+              <div className="wo-footer-delete-wrap">
+                {!confirmDelete ? (
                   <button
                     type="button"
-                    className="btn-danger-outline"
+                    className="wo-footer-del-btn"
                     onClick={() => setConfirmDelete(true)}
                   >
-                    Удалить наряд
+                    Удалить
                   </button>
                 ) : (
-                  <div className="confirm-inline">
-                    <span>Удалить и вернуть товары на склад?</span>
-                    <button
-                      type="button"
-                      className="btn-danger btn-sm"
-                      onClick={() => onDelete(draft.id)}
-                    >
-                      Да, удалить
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-outline btn-sm"
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      Отмена
-                    </button>
-                  </div>
-                )
-              )}
-            </div>
-            <div className="wo-footer-right">
-              <button type="button" className="btn-outline" onClick={onClose}>
-                Закрыть
-              </button>
-              <button type="submit" className="btn-success">
-                Сохранить заказ-наряд
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    className="wo-footer-del-btn confirm"
+                    onClick={() => onDelete(draft.id)}
+                  >
+                    Точно удалить?
+                  </button>
+                )}
+              </div>
+            )}
+            <button type="button" className="wo-footer-close-btn" onClick={onClose}>
+              ЗАКРЫТЬ
+            </button>
+            <button type="button" className="wo-footer-save-btn" onClick={handleSave}>
+              СОХРАНИТЬ
+            </button>
           </div>
-        </form>
+        </div>
       </div>
-    </div>
+
+      <PrintPreviewModal
+        open={Boolean(printForm)}
+        formType={printForm}
+        order={draft}
+        settings={settings}
+        onClose={() => setPrintForm(null)}
+      />
+    </>
   );
 };

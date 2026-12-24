@@ -34,6 +34,8 @@ export function calcLineTotal(qty: number, price: number, discountPct = 0): numb
 export interface WorkOrderTotals {
   servicesSubtotal: number;
   productsSubtotal: number;
+  servicesDiscountRub: number;
+  productsDiscountRub: number;
   servicesTotal: number;
   productsTotal: number;
   grandTotal: number;
@@ -52,22 +54,46 @@ export function calcWorkOrderTotals(order: WorkOrder): WorkOrderTotals {
     order.products.reduce((sum, p) => sum + calcLineTotal(p.qty, p.price, p.discountPct), 0)
   );
 
-  const svcDisc = clampPct(order.serviceDiscountPct);
-  const prodDisc = clampPct(order.productDiscountPct);
+  const svcType = order.serviceDiscountType ?? 'pct';
+  const svcVal =
+    order.serviceDiscountValue !== undefined
+      ? clampNonNegative(order.serviceDiscountValue)
+      : clampPct(order.serviceDiscountPct);
+  const servicesDiscountRub =
+    svcType === 'rub'
+      ? roundMoney(Math.min(servicesSubtotal, svcVal))
+      : roundMoney(servicesSubtotal * (clampPct(svcVal) / 100));
 
-  const servicesTotal = roundMoney(servicesSubtotal * (1 - svcDisc / 100));
-  const productsTotal = roundMoney(productsSubtotal * (1 - prodDisc / 100));
+  const prodType = order.productDiscountType ?? 'pct';
+  const prodVal =
+    order.productDiscountValue !== undefined
+      ? clampNonNegative(order.productDiscountValue)
+      : clampPct(order.productDiscountPct);
+  const productsDiscountRub =
+    prodType === 'rub'
+      ? roundMoney(Math.min(productsSubtotal, prodVal))
+      : roundMoney(productsSubtotal * (clampPct(prodVal) / 100));
+
+  const servicesTotal = roundMoney(Math.max(0, servicesSubtotal - servicesDiscountRub));
+  const productsTotal = roundMoney(Math.max(0, productsSubtotal - productsDiscountRub));
   const grandTotal = roundMoney(servicesTotal + productsTotal);
   const paidAmount = roundMoney(clampNonNegative(order.paidAmount));
   const balanceDue = roundMoney(grandTotal - paidAmount);
 
   const totalProductCost = roundMoney(
-    order.products.reduce((sum, p) => sum + clampNonNegative(p.qty) * clampNonNegative(p.purchasePrice), 0)
+    order.products.reduce(
+      (sum, p) =>
+        p.stockGroup === 'client'
+          ? sum
+          : sum + clampNonNegative(p.qty) * clampNonNegative(p.purchasePrice),
+      0
+    )
   );
 
+  const svcRatio = servicesSubtotal > 0 ? servicesTotal / servicesSubtotal : 1;
   const totalLaborFot = roundMoney(
     order.services.reduce((sum, s) => {
-      const lineRev = calcLineTotal(s.qty, s.price, s.discountPct) * (1 - svcDisc / 100);
+      const lineRev = calcLineTotal(s.qty, s.price, s.discountPct) * svcRatio;
       if (s.salaryType === 'fixed') {
         return sum + clampNonNegative(s.salaryValue) * clampNonNegative(s.qty);
       }
@@ -80,6 +106,8 @@ export function calcWorkOrderTotals(order: WorkOrder): WorkOrderTotals {
   return {
     servicesSubtotal,
     productsSubtotal,
+    servicesDiscountRub,
+    productsDiscountRub,
     servicesTotal,
     productsTotal,
     grandTotal,
