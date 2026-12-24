@@ -4,6 +4,7 @@ export type StatusId =
   | 'parts_pending'
   | 'engine_prelim'
   | 'ready'
+  | 'closed'
   | 'warranty';
 
 export type NavTab =
@@ -17,6 +18,11 @@ export type NavTab =
 
 export type CalendarView = 'day' | 'week' | 'month';
 
+export type TaxSystem = 'УСН' | 'АУСН' | 'ОСНО' | 'ПСН';
+export type UnitType = 'шт' | 'л' | 'компл' | 'м' | 'кг';
+export type ItemType = 'product' | 'consumable';
+export type ComplexityLevel = '' | 'Низкая' | 'Средняя' | 'Высокая';
+
 export interface StatusMeta {
   id: StatusId;
   label: string;
@@ -28,10 +34,11 @@ export interface StatusMeta {
 export interface Booking {
   id: string;
   orderNumber: string;
+  workOrderId?: string;
   postId: 1 | 2 | 3;
   date: string; // YYYY-MM-DD
-  startMin: number; // minutes from 00:00, e.g. 540 = 09:00
-  endMin: number;   // minutes from 00:00, e.g. 660 = 11:00
+  startMin: number;
+  endMin: number;
   vehicle: string;
   plate: string;
   client: string;
@@ -40,6 +47,191 @@ export interface Booking {
   status: StatusId;
   master: string;
   notes?: string;
+}
+
+export interface WarehouseItem {
+  id: string;
+  name: string;
+  oem: string;
+  category: string;
+  manufacturer: string;
+  warehouse: string;
+  unit: UnitType;
+  type: ItemType;
+  barcode: string;
+  taxSystem: TaxSystem;
+  minStock: number;
+  stockQty: number;
+  purchasePrice: number;
+  salePrice: number;
+  quickAccess: boolean;
+  marked: boolean;
+}
+
+export interface LinkedItemRef {
+  itemId: string;
+  qty: number;
+}
+
+export interface ServiceItem {
+  id: string;
+  name: string;
+  category: string;
+  taxSystem: TaxSystem;
+  quickAccess: boolean;
+  price: number;
+  normHours: number;
+  salaryType: 'percent' | 'fixed';
+  salaryValue: number;
+  description: string;
+  consumables: LinkedItemRef[];
+  linkedProducts: LinkedItemRef[];
+  linkedServiceIds: string[];
+}
+
+export interface VehicleRecord {
+  id: string;
+  model: string;
+  plate: string;
+  vin: string;
+  mileage: number;
+}
+
+export interface ClientRecord {
+  id: string;
+  name: string;
+  phone: string;
+  notes?: string;
+  vehicles: VehicleRecord[];
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: string;
+  postId?: 1 | 2 | 3;
+  phone: string;
+  defaultSalaryPercent: number;
+}
+
+export interface WorkOrderServiceLine {
+  id: string;
+  serviceId?: string;
+  name: string;
+  executorId: string;
+  executorName: string;
+  qty: number;
+  price: number;
+  discountPct: number;
+  salaryType: 'percent' | 'fixed';
+  salaryValue: number;
+}
+
+export interface WorkOrderProductLine {
+  id: string;
+  itemId: string;
+  name: string;
+  oem: string;
+  warehouse: string;
+  unit: UnitType;
+  qty: number;
+  price: number;
+  purchasePrice: number;
+  discountPct: number;
+  source: 'manual' | 'service' | 'consumable';
+  sourceLabel?: string;
+}
+
+export interface WorkOrderRecommendation {
+  id: string;
+  text: string;
+  remindClient: boolean;
+  done: boolean;
+}
+
+export interface WorkOrderTask {
+  id: string;
+  title: string;
+  assigneeId: string;
+  assigneeName: string;
+  done: boolean;
+}
+
+export interface WorkOrder {
+  id: string;
+  number: string;
+  bookingId?: string;
+  status: StatusId;
+  startDateTime: string; // YYYY-MM-DDTHH:mm
+  endDateTime: string;   // YYYY-MM-DDTHH:mm
+  complexity: ComplexityLevel;
+  postId: 1 | 2 | 3;
+  clientId?: string;
+  clientName: string;
+  clientPhone: string;
+  vehicleId?: string;
+  vehicleModel: string;
+  vehiclePlate: string;
+  vehicleVin: string;
+  mileage: number;
+  serviceDiscountPct: number;
+  productDiscountPct: number;
+  paidAmount: number;
+  services: WorkOrderServiceLine[];
+  products: WorkOrderProductLine[];
+  recommendations: WorkOrderRecommendation[];
+  tasks: WorkOrderTask[];
+  comment: string;
+  /** Idempotent map of itemId -> qty currently deducted from warehouse.stockQty */
+  deductedItems: Record<string, number>;
+}
+
+export interface StockReceipt {
+  id: string;
+  date: string;
+  itemId: string;
+  itemName: string;
+  qty: number;
+  purchasePrice: number;
+  supplier: string;
+  comment: string;
+}
+
+export interface StockAdjustment {
+  id: string;
+  date: string;
+  itemId: string;
+  itemName: string;
+  prevQty: number;
+  newQty: number;
+  delta: number;
+  reason: string;
+}
+
+export interface SupplierOrder {
+  id: string;
+  date: string;
+  itemId: string;
+  itemName: string;
+  oem: string;
+  unit: UnitType;
+  qty: number;
+  purchasePrice: number;
+  supplier: string;
+  status: 'ordered' | 'received';
+}
+
+export interface CrmState {
+  schemaVersion: 2;
+  bookings: Booking[];
+  workOrders: WorkOrder[];
+  warehouse: WarehouseItem[];
+  services: ServiceItem[];
+  clients: ClientRecord[];
+  staff: StaffMember[];
+  receipts: StockReceipt[];
+  adjustments: StockAdjustment[];
+  supplierOrders: SupplierOrder[];
 }
 
 export const POSTS: { id: 1 | 2 | 3; name: string; master: string }[] = [
@@ -85,6 +277,13 @@ export const STATUSES: StatusMeta[] = [
     hoverColor: '#096347',
   },
   {
+    id: 'closed',
+    label: 'Закрыт',
+    shortLabel: 'Закрыт',
+    color: '#4b5563',
+    hoverColor: '#374151',
+  },
+  {
     id: 'warranty',
     label: 'Гарантия',
     shortLabel: 'Гарантия',
@@ -101,8 +300,11 @@ export const STATUS_MAP: Record<StatusId, StatusMeta> = STATUSES.reduce(
   {} as Record<StatusId, StatusMeta>
 );
 
+export const TAX_SYSTEMS: TaxSystem[] = ['УСН', 'АУСН', 'ОСНО', 'ПСН'];
+export const UNIT_TYPES: UnitType[] = ['шт', 'л', 'компл', 'м', 'кг'];
+
 export const START_HOUR = 8;
-export const END_HOUR = 24; // columns 8..23 (16 hours)
+export const END_HOUR = 24;
 
 export function formatDateISO(d: Date): string {
   const y = d.getFullYear();
@@ -155,18 +357,35 @@ export function formatMonthTitle(iso: string): string {
 
 export function getWeekStart(iso: string): string {
   const d = parseDateISO(iso);
-  const dow = (d.getDay() + 6) % 7; // Monday = 0
-  d.setDate(d.getDate() - dow);
+  const day = d.getDay();
+  const diff = (day + 6) % 7;
+  d.setDate(d.getDate() - diff);
   return formatDateISO(d);
 }
 
 export function formatWeekTitle(iso: string): string {
-  const startIso = getWeekStart(iso);
-  const endIso = addDays(startIso, 6);
-  const s = parseDateISO(startIso);
-  const e = parseDateISO(endIso);
-  if (s.getMonth() === e.getMonth()) {
-    return `${s.getDate()}–${e.getDate()} ${MONTHS_GEN[e.getMonth()]} ${e.getFullYear()} г.`;
+  const start = parseDateISO(getWeekStart(iso));
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  if (start.getMonth() === end.getMonth()) {
+    return `${start.getDate()}–${end.getDate()} ${MONTHS_GEN[end.getMonth()]} ${end.getFullYear()} г.`;
   }
-  return `${s.getDate()} ${MONTHS_GEN[s.getMonth()]} – ${e.getDate()} ${MONTHS_GEN[e.getMonth()]} ${e.getFullYear()} г.`;
+  return `${start.getDate()} ${MONTHS_GEN[start.getMonth()]} – ${end.getDate()} ${MONTHS_GEN[end.getMonth()]} ${end.getFullYear()} г.`;
+}
+
+export function formatMoney(n: number): string {
+  const safe = Number.isFinite(n) ? n : 0;
+  return new Intl.NumberFormat('ru-RU', {
+    minimumFractionDigits: safe % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(safe) + ' ₽';
+}
+
+export function formatQty(n: number): string {
+  const safe = Number.isFinite(n) ? Math.round(n * 1000) / 1000 : 0;
+  return String(safe);
+}
+
+export function makeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }

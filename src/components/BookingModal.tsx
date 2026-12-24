@@ -13,18 +13,18 @@ interface BookingModalProps {
   mode: 'create' | 'edit';
   initial: Partial<Booking>;
   onClose: () => void;
-  onSave: (booking: Omit<Booking, 'id' | 'orderNumber'>, existingId?: string) => void;
-  onQuickStatus?: (id: string, status: StatusId) => void;
+  onSave: (booking: Omit<Booking, 'id'> & { id?: string }) => void;
   onDelete?: (id: string) => void;
+  onOpenWorkOrder?: (booking: Booking) => void;
 }
 
-const VEHICLE_PRESETS = [
+const VEHICLES = [
   'ГАЗель Next',
   'ГАЗель Бизнес',
-  'Валдай Next',
-  'Соболь 4×4',
-  'КАМАЗ Компас',
   'ГАЗон Next',
+  'Соболь NN',
+  'Соболь 4x4',
+  'Валдай Next',
 ];
 
 export const BookingModal: React.FC<BookingModalProps> = ({
@@ -33,96 +33,72 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   initial,
   onClose,
   onSave,
-  onQuickStatus,
   onDelete,
+  onOpenWorkOrder,
 }) => {
-  const [postId, setPostId] = useState<1 | 2 | 3>(initial.postId || 1);
-  const [date, setDate] = useState(initial.date || '');
-  const [startTime, setStartTime] = useState(formatMin(initial.startMin ?? 9 * 60));
-  const [endTime, setEndTime] = useState(formatMin(initial.endMin ?? 11 * 60));
-  const [vehicle, setVehicle] = useState(initial.vehicle || 'ГАЗель Next');
-  const [plate, setPlate] = useState(initial.plate || '');
-  const [client, setClient] = useState(initial.client || '');
-  const [phone, setPhone] = useState(initial.phone || '');
-  const [work, setWork] = useState(initial.work || '');
-  const [status, setStatus] = useState<StatusId>(initial.status || 'booked');
-  const [notes, setNotes] = useState(initial.notes || '');
-  const [error, setError] = useState('');
+  const [postId, setPostId] = useState<1 | 2 | 3>(initial.postId ?? 1);
+  const [date, setDate] = useState(initial.date ?? '');
+  const [startTime, setStartTime] = useState(formatMin(initial.startMin ?? 600));
+  const [endTime, setEndTime] = useState(formatMin(initial.endMin ?? 720));
+  const [vehicle, setVehicle] = useState(initial.vehicle ?? 'ГАЗель Next');
+  const [plate, setPlate] = useState(initial.plate ?? '');
+  const [client, setClient] = useState(initial.client ?? '');
+  const [phone, setPhone] = useState(initial.phone ?? '');
+  const [work, setWork] = useState(initial.work ?? '');
+  const [status, setStatus] = useState<StatusId>(initial.status ?? 'booked');
+  const [notes, setNotes] = useState(initial.notes ?? '');
 
   useEffect(() => {
     if (!open) return;
-    setPostId(initial.postId || 1);
-    setDate(initial.date || '');
-    setStartTime(formatMin(initial.startMin ?? 9 * 60));
-    setEndTime(formatMin(initial.endMin ?? 11 * 60));
-    setVehicle(initial.vehicle || 'ГАЗель Next');
-    setPlate(initial.plate || '');
-    setClient(initial.client || '');
-    setPhone(initial.phone || '');
-    setWork(initial.work || '');
-    setStatus(initial.status || 'booked');
-    setNotes(initial.notes || '');
-    setError('');
+    setPostId(initial.postId ?? 1);
+    setDate(initial.date ?? '');
+    setStartTime(formatMin(initial.startMin ?? 600));
+    setEndTime(formatMin(initial.endMin ?? 720));
+    setVehicle(initial.vehicle ?? 'ГАЗель Next');
+    setPlate(initial.plate ?? '');
+    setClient(initial.client ?? '');
+    setPhone(initial.phone ?? '');
+    setWork(initial.work ?? '');
+    setStatus(initial.status ?? 'booked');
+    setNotes(initial.notes ?? '');
   }, [open, initial]);
 
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const sMin = parseTimeToMin(startTime);
-    const eMin = parseTimeToMin(endTime);
-    if (!vehicle.trim()) {
-      setError('Укажите модель автомобиля.');
-      return;
-    }
-    if (eMin <= sMin) {
-      setError('Время окончания должно быть позже времени начала.');
-      return;
-    }
-    if (sMin < 8 * 60 || eMin > 24 * 60) {
-      setError('Рабочее время календаря — с 08:00 до 24:00.');
-      return;
-    }
-    const post = POSTS.find((p) => p.id === postId);
-    onSave(
-      {
-        postId,
-        date,
-        startMin: sMin,
-        endMin: eMin,
-        vehicle: vehicle.trim(),
-        plate: plate.trim() || 'Без госномера',
-        client: client.trim() || 'Частный клиент',
-        phone: phone.trim(),
-        work: work.trim() || 'Диагностика и осмотр',
-        status,
-        master: post?.master || 'Мастер',
-        notes: notes.trim(),
-      },
-      mode === 'edit' ? initial.id : undefined
-    );
+    const sMin = Math.max(8 * 60, Math.min(23 * 60, parseTimeToMin(startTime)));
+    const eMin = Math.max(sMin + 30, Math.min(24 * 60, parseTimeToMin(endTime)));
+    const post = POSTS.find((p) => p.id === postId) ?? POSTS[0];
+    onSave({
+      id: initial.id,
+      orderNumber: initial.orderNumber ?? String(Math.floor(40010 + Math.random() * 890)),
+      workOrderId: initial.workOrderId,
+      postId,
+      date,
+      startMin: sMin,
+      endMin: eMin,
+      vehicle: vehicle.trim() || 'ГАЗель Next',
+      plate: plate.trim().toUpperCase() || 'Б/Н',
+      client: client.trim() || 'Частный клиент',
+      phone: phone.trim() || '+7 (900) 000-00-00',
+      work: work.trim() || 'Диагностика / ТО',
+      status,
+      master: post.master,
+      notes: notes.trim() || undefined,
+    });
   };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="modal-title"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="modal-header">
           <div>
-            <h2 id="modal-title" className="modal-title">
-              {mode === 'create'
-                ? 'Новая запись на пост'
-                : `Запись ${initial.orderNumber || ''} — ${initial.vehicle || ''}`}
-            </h2>
-            {mode === 'edit' && (
-              <div className="modal-subtitle">
-                Нажмите на статус ниже, чтобы сменить его в один клик
-              </div>
+            <h2>{mode === 'create' ? 'Быстрая запись на пост' : `Запись №${initial.orderNumber}`}</h2>
+            {mode === 'edit' && onOpenWorkOrder && initial.id && (
+              <p className="modal-sub-hint">
+                Для добавления услуг, товаров со склада и расчёта откройте полноценный заказ-наряд
+              </p>
             )}
           </div>
           <button type="button" className="modal-close" onClick={onClose} aria-label="Закрыть">
@@ -130,76 +106,70 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="modal-body">
-          <div className="form-group">
-            <label className="form-label">Статус записи</label>
-            <div className="modal-status-grid">
-              {STATUSES.map((st) => {
-                const active = status === st.id;
-                return (
+        {mode === 'edit' && onOpenWorkOrder && initial.id && (
+          <div className="booking-wo-banner">
+            <button
+              type="button"
+              className="btn-success"
+              style={{ width: '100%' }}
+              onClick={() => onOpenWorkOrder(initial as Booking)}
+            >
+              Открыть полный заказ-наряд (Клиент · Услуги · Товары · Склад) →
+            </button>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="modal-form">
+          <div className="form-row">
+            <label className="form-field">
+              <span>Статус записи</span>
+              <div className="status-picker">
+                {STATUSES.map((s) => (
                   <button
-                    key={st.id}
+                    key={s.id}
                     type="button"
-                    className={`status-chip-btn ${active ? 'active' : ''}`}
-                    style={{
-                      backgroundColor: active ? st.color : '#f3f4f6',
-                      color: active ? '#ffffff' : '#374151',
-                      borderColor: active ? st.color : '#d1d5db',
-                    }}
-                    onClick={() => {
-                      setStatus(st.id);
-                      if (mode === 'edit' && initial.id && onQuickStatus) {
-                        onQuickStatus(initial.id, st.id);
-                      }
-                    }}
+                    className={`status-chip ${status === s.id ? 'active' : ''}`}
+                    style={
+                      status === s.id
+                        ? { backgroundColor: s.color, borderColor: s.color, color: '#fff' }
+                        : undefined
+                    }
+                    onClick={() => setStatus(s.id)}
                   >
-                    <span
-                      className="dot"
-                      style={{ backgroundColor: active ? '#ffffff' : st.color }}
-                    />
-                    {st.label}
+                    <span className="status-dot" style={{ backgroundColor: s.color }} />
+                    {s.label}
                   </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="form-row-2">
-            <div className="form-group">
-              <label className="form-label" htmlFor="f-vehicle">Автомобиль</label>
-              <input
-                id="f-vehicle"
-                list="vehicle-presets"
-                className="form-input"
-                value={vehicle}
-                onChange={(e) => setVehicle(e.target.value)}
-                placeholder="Например, ГАЗель Next"
-                required
-              />
-              <datalist id="vehicle-presets">
-                {VEHICLE_PRESETS.map((v) => (
-                  <option key={v} value={v} />
                 ))}
-              </datalist>
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="f-plate">Госномер</label>
-              <input
-                id="f-plate"
-                className="form-input"
-                value={plate}
-                onChange={(e) => setPlate(e.target.value.toUpperCase())}
-                placeholder="А 341 КМ 52"
-              />
-            </div>
+              </div>
+            </label>
           </div>
 
-          <div className="form-row-3">
-            <div className="form-group">
-              <label className="form-label" htmlFor="f-post">Пост</label>
+          <div className="form-grid-2">
+            <label className="form-field">
+              <span>Автомобиль</span>
+              <select value={vehicle} onChange={(e) => setVehicle(e.target.value)}>
+                {VEHICLES.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="form-field">
+              <span>Госномер</span>
+              <input
+                type="text"
+                value={plate}
+                onChange={(e) => setPlate(e.target.value)}
+                placeholder="С627АА78"
+              />
+            </label>
+          </div>
+
+          <div className="form-grid-3">
+            <label className="form-field">
+              <span>Пост</span>
               <select
-                id="f-post"
-                className="form-input"
                 value={postId}
                 onChange={(e) => setPostId(Number(e.target.value) as 1 | 2 | 3)}
               >
@@ -209,35 +179,29 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   </option>
                 ))}
               </select>
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="f-date">Дата</label>
+            </label>
+            <label className="form-field">
+              <span>Дата</span>
               <input
-                id="f-date"
                 type="date"
-                className="form-input"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 required
               />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Время</label>
-              <div className="time-pair">
+            </label>
+            <div className="form-field">
+              <span>Время</span>
+              <div className="time-range">
                 <input
                   type="time"
-                  className="form-input"
                   value={startTime}
-                  step={1800}
                   onChange={(e) => setStartTime(e.target.value)}
                   required
                 />
                 <span>–</span>
                 <input
                   type="time"
-                  className="form-input"
                   value={endTime}
-                  step={1800}
                   onChange={(e) => setEndTime(e.target.value)}
                   required
                 />
@@ -245,60 +209,54 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </div>
           </div>
 
-          <div className="form-row-2">
-            <div className="form-group">
-              <label className="form-label" htmlFor="f-client">Клиент</label>
+          <div className="form-grid-2">
+            <label className="form-field">
+              <span>Клиент</span>
               <input
-                id="f-client"
-                className="form-input"
+                type="text"
                 value={client}
                 onChange={(e) => setClient(e.target.value)}
-                placeholder="ООО «СеверТранс» или ФИО"
+                placeholder="ООО «СеверЛогистик» или ФИО"
+                required
               />
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="f-phone">Телефон</label>
+            </label>
+            <label className="form-field">
+              <span>Телефон</span>
               <input
-                id="f-phone"
                 type="tel"
-                className="form-input"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="+7 (910) 000-00-00"
+                placeholder="+7 (900) 000-00-00"
               />
-            </div>
+            </label>
           </div>
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="f-work">Причина обращения / работы</label>
+          <label className="form-field">
+            <span>Причина обращения / работы</span>
             <input
-              id="f-work"
-              className="form-input"
+              type="text"
               value={work}
               onChange={(e) => setWork(e.target.value)}
-              placeholder="Например, ТО-2: масло, фильтры, тормоза"
+              placeholder="Например, ТО-2, масло, фильтры, тормоза"
+              required
             />
-          </div>
+          </label>
 
-          <div className="form-group">
-            <label className="form-label" htmlFor="f-notes">Комментарий мастера</label>
+          <label className="form-field">
+            <span>Комментарий мастера</span>
             <textarea
-              id="f-notes"
               rows={2}
-              className="form-input"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Заметки по запчастям или пожелания клиента"
             />
-          </div>
-
-          {error && <div className="form-error">{error}</div>}
+          </label>
 
           <div className="modal-footer">
-            {mode === 'edit' && initial.id && onDelete ? (
+            {mode === 'edit' && onDelete && initial.id ? (
               <button
                 type="button"
-                className="btn-danger"
+                className="btn-danger-outline"
                 onClick={() => onDelete(initial.id!)}
               >
                 Удалить
@@ -307,7 +265,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <span />
             )}
             <div className="modal-footer-right">
-              <button type="button" className="btn-secondary" onClick={onClose}>
+              <button type="button" className="btn-outline" onClick={onClose}>
                 Отмена
               </button>
               <button type="submit" className="btn-primary">
