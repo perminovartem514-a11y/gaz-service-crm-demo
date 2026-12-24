@@ -102,7 +102,6 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
               <th>Зарплата мастера</th>
               <th>Связанные позиции</th>
               <th>Быстрый доступ</th>
-              <th className="th-actions" aria-label="Действия" />
             </tr>
           </thead>
           <tbody>
@@ -142,39 +141,12 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
                       <span className="td-muted">Нет</span>
                     )}
                   </td>
-                  <td className="td-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="row-action-btn"
-                      title="Открыть карточку услуги"
-                      aria-label={`Открыть услугу: ${s.name}`}
-                      onClick={() => {
-                        setIsNew(false);
-                        setEditing(s);
-                      }}
-                    >
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
-                    </button>
-                    <button
-                      type="button"
-                      className="row-action-btn row-action-del"
-                      title="Удалить услугу"
-                      aria-label={`Удалить услугу: ${s.name}`}
-                      onClick={() => {
-                        if (window.confirm(`Удалить услугу «${s.name}»?`)) {
-                          onDeleteService(s.id);
-                        }
-                      }}
-                    >
-                      ×
-                    </button>
-                  </td>
                 </tr>
               );
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={8} className="empty-row">
+                <td colSpan={7} className="empty-row">
                   Услуги не найдены
                 </td>
               </tr>

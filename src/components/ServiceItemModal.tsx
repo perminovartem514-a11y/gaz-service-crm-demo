@@ -121,17 +121,11 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
         aria-modal="true"
         aria-label={isNew ? 'Новая услуга' : draft.name}
       >
-        <button
-          type="button"
-          className="modal-close modal-close-round"
-          onClick={onClose}
-          aria-label="Закрыть"
-          title="Закрыть"
-        >
-          ×
-        </button>
         <div className="modal-header">
           <h2>{isNew ? 'Новая услуга' : draft.name}</h2>
+          <button type="button" className="modal-close" onClick={onClose} aria-label="Закрыть">
+            ✕
+          </button>
         </div>
 
         {formError && (
@@ -659,7 +653,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
               <button type="button" className="btn-outline" onClick={onClose}>
                 Закрыть
               </button>
-              <button type="submit" className="btn-coral">
+              <button type="submit" className="btn-success">
                 Сохранить
               </button>
             </div>

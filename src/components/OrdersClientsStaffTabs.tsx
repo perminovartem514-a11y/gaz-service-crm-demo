@@ -17,14 +17,12 @@ interface OrdersTabProps {
   workOrders: WorkOrder[];
   onCreateWorkOrder: () => void;
   onOpenWorkOrder: (order: WorkOrder) => void;
-  onDeleteWorkOrder?: (order: WorkOrder) => void;
 }
 
 export const OrdersTab: React.FC<OrdersTabProps> = ({
   workOrders,
   onCreateWorkOrder,
   onOpenWorkOrder,
-  onDeleteWorkOrder,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusId | 'all'>('all');
@@ -51,7 +49,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
           </p>
         </div>
         <button type="button" className="btn-primary" onClick={onCreateWorkOrder}>
-          Добавить заказ-наряд +
+          + Новый заказ-наряд
         </button>
       </div>
 
@@ -89,7 +87,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
               <th>Услуги / Товары</th>
               <th>Сумма</th>
               <th>К оплате</th>
-              <th className="th-actions" aria-label="Действия" />
             </tr>
           </thead>
           <tbody>
@@ -128,42 +125,12 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                   >
                     {formatMoney(t.balanceDue)}
                   </td>
-                  <td className="td-actions" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      className="row-action-btn"
-                      title="Открыть заказ-наряд"
-                      aria-label={`Открыть заказ-наряд №${wo.number}`}
-                      onClick={() => onOpenWorkOrder(wo)}
-                    >
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
-                    </button>
-                    {onDeleteWorkOrder && (
-                      <button
-                        type="button"
-                        className="row-action-btn row-action-del"
-                        title="Удалить заказ-наряд"
-                        aria-label={`Удалить заказ-наряд №${wo.number}`}
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Удалить заказ-наряд №${wo.number}? Списанные товары вернутся на склад.`
-                            )
-                          ) {
-                            onDeleteWorkOrder(wo);
-                          }
-                        }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </td>
                 </tr>
               );
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={9} className="empty-row">
+                <td colSpan={8} className="empty-row">
                   Заказ-наряды не найдены
                 </td>
               </tr>

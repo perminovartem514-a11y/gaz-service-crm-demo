@@ -328,15 +328,6 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
         aria-modal="true"
         aria-label={`Заказ-наряд №${draft.number}`}
       >
-        <button
-          type="button"
-          className="modal-close modal-close-round"
-          onClick={onClose}
-          aria-label="Закрыть"
-          title="Закрыть"
-        >
-          ×
-        </button>
         <form onSubmit={handleSubmit} className="wo-form" noValidate>
           {/* Header */}
           <div className="wo-header">
@@ -369,8 +360,13 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 >
                   Печать
                 </button>
-                <button type="submit" className="btn-coral btn-sm wo-header-save">
-                  Сохранить
+                <button
+                  type="button"
+                  className="modal-close"
+                  onClick={onClose}
+                  aria-label="Закрыть"
+                >
+                  ✕
                 </button>
               </div>
             </div>
@@ -1348,7 +1344,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
               <button type="button" className="btn-outline" onClick={onClose}>
                 Закрыть
               </button>
-              <button type="submit" className="btn-coral">
+              <button type="submit" className="btn-success">
                 Сохранить заказ-наряд
               </button>
             </div>
