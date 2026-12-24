@@ -28,11 +28,13 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<WarehouseItem | null>(item);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && item) {
       setDraft({ ...item });
       setConfirmDelete(false);
+      setFormError(null);
     }
   }, [open, item]);
 
@@ -40,7 +42,11 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.name.trim()) return;
+    if (!draft.name.trim()) {
+      setFormError('Не сохранено: укажите название позиции.');
+      return;
+    }
+    setFormError(null);
     onSave({
       ...draft,
       name: draft.name.trim(),
@@ -72,7 +78,13 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="modal-form">
+        {formError && (
+          <div className="error-banner modal-error" role="alert">
+            {formError}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="modal-form" noValidate>
           <div className="form-grid-2">
             <label className="form-field">
               <span>Название *</span>
@@ -171,8 +183,8 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
               <span>Текущий остаток ({draft.unit})</span>
               <input
                 type="number"
+                step="any"
                 min={0}
-                step={draft.unit === 'л' ? 0.5 : 1}
                 value={draft.stockQty}
                 onChange={(e) =>
                   setDraft({ ...draft, stockQty: clampNonNegative(Number(e.target.value)) })
@@ -183,8 +195,8 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
               <span>Мин. остаток ({draft.unit})</span>
               <input
                 type="number"
+                step="any"
                 min={0}
-                step={draft.unit === 'л' ? 0.5 : 1}
                 value={draft.minStock}
                 onChange={(e) =>
                   setDraft({ ...draft, minStock: clampNonNegative(Number(e.target.value)) })
@@ -198,8 +210,8 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
               <span>Цена закупки, ₽</span>
               <input
                 type="number"
+                step="any"
                 min={0}
-                step={10}
                 value={draft.purchasePrice}
                 onChange={(e) =>
                   setDraft({
@@ -213,8 +225,8 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
               <span>Цена продажи, ₽</span>
               <input
                 type="number"
+                step="any"
                 min={0}
-                step={10}
                 value={draft.salePrice}
                 onChange={(e) =>
                   setDraft({

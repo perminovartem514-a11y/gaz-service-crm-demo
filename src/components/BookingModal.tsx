@@ -47,9 +47,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [work, setWork] = useState(initial.work ?? '');
   const [status, setStatus] = useState<StatusId>(initial.status ?? 'booked');
   const [notes, setNotes] = useState(initial.notes ?? '');
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setFormError(null);
     setPostId(initial.postId ?? 1);
     setDate(initial.date ?? '');
     setStartTime(formatMin(initial.startMin ?? 600));
@@ -67,6 +69,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    // Явная проверка вместо нативной HTML5-валидации: ошибка всегда видна в шапке.
+    const missing: string[] = [];
+    if (!date) missing.push('дату');
+    if (!startTime || !endTime) missing.push('время');
+    if (!client.trim()) missing.push('клиента');
+    if (!work.trim()) missing.push('причину обращения');
+    if (missing.length > 0) {
+      setFormError('Не сохранено: укажите ' + missing.join(', ') + '.');
+      return;
+    }
+    setFormError(null);
     const sMin = Math.max(8 * 60, Math.min(23 * 60, parseTimeToMin(startTime)));
     const eMin = Math.max(sMin + 30, Math.min(24 * 60, parseTimeToMin(endTime)));
     const post = POSTS.find((p) => p.id === postId) ?? POSTS[0];
@@ -119,7 +132,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="modal-form">
+        {formError && (
+          <div className="error-banner modal-error" role="alert">
+            {formError}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="modal-form" noValidate>
           <div className="form-row">
             <label className="form-field">
               <span>Статус записи</span>

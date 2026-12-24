@@ -258,7 +258,7 @@ export const STATUSES: StatusMeta[] = [
   {
     id: 'parts_pending',
     label: 'В работе (запчасти в заявке)',
-    shortLabel: 'Запчасти',
+    shortLabel: 'Запчасти в заявке',
     color: '#0e746b',
     hoverColor: '#0b5c55',
   },

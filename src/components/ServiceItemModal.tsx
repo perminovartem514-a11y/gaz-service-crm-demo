@@ -62,6 +62,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
   const [addLinkedSvcId, setAddLinkedSvcId] = useState('');
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && service) {
@@ -72,6 +73,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
       setAddLinkedSvcId(allServices.find((s) => s.id !== service.id)?.id ?? '');
       setMergeTargetId(allServices.find((s) => s.id !== service.id)?.id ?? '');
       setConfirmDelete(false);
+      setFormError(null);
     }
   }, [open, service, warehouse, allServices]);
 
@@ -79,7 +81,17 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.name.trim()) return;
+    if (!draft.name.trim()) {
+      setActiveTab('main');
+      setFormError('Не сохранено: укажите название услуги (вкладка «Основная»).');
+      return;
+    }
+    if (!Number.isFinite(draft.price) || draft.price < 0) {
+      setActiveTab('price');
+      setFormError('Не сохранено: цена услуги должна быть числом не меньше 0 (вкладка «Цена»).');
+      return;
+    }
+    setFormError(null);
     onSave({
       ...draft,
       name: draft.name.trim(),
@@ -116,7 +128,13 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="svc-form">
+        {formError && (
+          <div className="error-banner modal-error" role="alert">
+            {formError}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="svc-form" noValidate>
           <div className="svc-layout">
             {/* Left vertical 8-tab sidebar */}
             <aside className="svc-sidebar" role="tablist">
@@ -207,8 +225,8 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                       <span>Базовая цена, ₽</span>
                       <input
                         type="number"
+                        step="any"
                         min={0}
-                        step={100}
                         value={draft.price}
                         onChange={(e) =>
                           setDraft({ ...draft, price: clampNonNegative(Number(e.target.value)) })
@@ -219,8 +237,8 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                       <span>Норма-часы</span>
                       <input
                         type="number"
+                        step="any"
                         min={0}
-                        step={0.1}
                         value={draft.normHours}
                         onChange={(e) =>
                           setDraft({
@@ -258,9 +276,9 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                       </span>
                       <input
                         type="number"
+                        step="any"
                         min={0}
                         max={draft.salaryType === 'percent' ? 100 : undefined}
-                        step={draft.salaryType === 'percent' ? 1 : 50}
                         value={draft.salaryValue}
                         onChange={(e) =>
                           setDraft({
@@ -311,9 +329,9 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                     </select>
                     <input
                       type="number"
+                      step="any"
                       className="qty-sm-input"
                       min={0.1}
-                      step={0.5}
                       value={addConsQty}
                       onChange={(e) => setAddConsQty(e.target.value)}
                     />
@@ -347,9 +365,9 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                           <div className="linked-row-right">
                             <input
                               type="number"
+                              step="any"
                               className="qty-sm-input"
                               min={0.1}
-                              step={0.5}
                               value={ref.qty}
                               onChange={(e) =>
                                 setDraft({
@@ -409,9 +427,9 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                     </select>
                     <input
                       type="number"
+                      step="any"
                       className="qty-sm-input"
                       min={0.1}
-                      step={0.5}
                       value={addProdQty}
                       onChange={(e) => setAddProdQty(e.target.value)}
                     />
@@ -446,9 +464,9 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                           <div className="linked-row-right">
                             <input
                               type="number"
+                              step="any"
                               className="qty-sm-input"
                               min={0.1}
-                              step={0.5}
                               value={ref.qty}
                               onChange={(e) =>
                                 setDraft({

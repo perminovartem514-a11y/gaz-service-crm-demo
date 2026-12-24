@@ -49,6 +49,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   const [draft, setDraft] = useState<WorkOrder | null>(initialOrder);
   const [activeTab, setActiveTab] = useState<WoTab>('client');
   const [localNotice, setLocalNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Search states
   const [clientQuery, setClientQuery] = useState('');
@@ -83,6 +84,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
       setServiceQuery('');
       setProductQuery('');
       setLocalNotice(null);
+      setSaveError(null);
       setShowNewClientForm(false);
       setConfirmDelete(false);
     }
@@ -255,8 +257,62 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
     setNewTaskTitle('');
   };
 
+  // Явная валидация в JS: никаких «тихих» отказов — ошибка видна в шапке,
+  // а модалка переключается на вкладку с проблемным полем.
+  const failSave = (msg: string, tab?: WoTab) => {
+    if (tab) setActiveTab(tab);
+    setLocalNotice(null);
+    setSaveError(msg);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const badNum = (v: number) => !Number.isFinite(v) || v < 0;
+    if (!draft.startDateTime) {
+      failSave('Не сохранено: укажите дату и время начала заказ-наряда.');
+      return;
+    }
+    if (badNum(draft.serviceDiscountPct) || draft.serviceDiscountPct > 100) {
+      failSave('Не сохранено: скидка на услуги должна быть от 0 до 100 %.');
+      return;
+    }
+    if (badNum(draft.productDiscountPct) || draft.productDiscountPct > 100) {
+      failSave('Не сохранено: скидка на товары должна быть от 0 до 100 %.');
+      return;
+    }
+    if (badNum(draft.paidAmount)) {
+      failSave('Не сохранено: сумма «Оплачено» должна быть числом не меньше 0.');
+      return;
+    }
+    for (const s of draft.services) {
+      if (!Number.isFinite(s.qty) || s.qty <= 0) {
+        failSave('Не сохранено: у услуги «' + s.name + '» количество должно быть больше 0.', 'services');
+        return;
+      }
+      if (badNum(s.price)) {
+        failSave('Не сохранено: у услуги «' + s.name + '» цена должна быть числом не меньше 0.', 'services');
+        return;
+      }
+      if (badNum(s.discountPct) || s.discountPct > 100) {
+        failSave('Не сохранено: у услуги «' + s.name + '» скидка должна быть от 0 до 100 %.', 'services');
+        return;
+      }
+    }
+    for (const p of draft.products) {
+      if (!Number.isFinite(p.qty) || p.qty <= 0) {
+        failSave('Не сохранено: у товара «' + p.name + '» количество должно быть больше 0.', 'products');
+        return;
+      }
+      if (badNum(p.price)) {
+        failSave('Не сохранено: у товара «' + p.name + '» цена должна быть числом не меньше 0.', 'products');
+        return;
+      }
+      if (badNum(p.discountPct) || p.discountPct > 100) {
+        failSave('Не сохранено: у товара «' + p.name + '» скидка должна быть от 0 до 100 %.', 'products');
+        return;
+      }
+    }
+    setSaveError(null);
     onSave(draft);
   };
 
@@ -272,7 +328,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
         aria-modal="true"
         aria-label={`Заказ-наряд №${draft.number}`}
       >
-        <form onSubmit={handleSubmit} className="wo-form">
+        <form onSubmit={handleSubmit} className="wo-form" noValidate>
           {/* Header */}
           <div className="wo-header">
             <div className="wo-title-row">
@@ -394,9 +450,9 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                   <span>Скидка услуги, %</span>
                   <input
                     type="number"
+                    step="any"
                     min={0}
                     max={100}
-                    step={1}
                     value={draft.serviceDiscountPct}
                     onChange={(e) =>
                       setDraft({
@@ -410,9 +466,9 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                   <span>Скидка товары, %</span>
                   <input
                     type="number"
+                    step="any"
                     min={0}
                     max={100}
-                    step={1}
                     value={draft.productDiscountPct}
                     onChange={(e) =>
                       setDraft({
@@ -426,8 +482,8 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                   <span>Оплачено, ₽</span>
                   <input
                     type="number"
+                    step="any"
                     min={0}
-                    step={100}
                     value={draft.paidAmount}
                     onChange={(e) =>
                       setDraft({
@@ -490,6 +546,11 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
             </div>
           </div>
 
+          {saveError && (
+            <div className="wo-error" role="alert">
+              {saveError}
+            </div>
+          )}
           {localNotice && <div className="wo-notice">{localNotice}</div>}
 
           {/* Tab content */}
@@ -653,6 +714,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                     <span>Пробег, км</span>
                     <input
                       type="number"
+                      step="any"
                       min={0}
                       value={draft.mileage}
                       onChange={(e) =>
@@ -774,9 +836,9 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                             <td>
                               <input
                                 type="number"
+                                step="any"
                                 className="cell-input"
                                 min={0.1}
-                                step={0.5}
                                 value={line.qty}
                                 onChange={(e) =>
                                   setDraft({
@@ -793,9 +855,9 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                             <td>
                               <input
                                 type="number"
+                                step="any"
                                 className="cell-input"
                                 min={0}
-                                step={100}
                                 value={line.price}
                                 onChange={(e) =>
                                   setDraft({
@@ -812,6 +874,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                             <td>
                               <input
                                 type="number"
+                                step="any"
                                 className="cell-input"
                                 min={0}
                                 max={100}
@@ -939,14 +1002,14 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                                   )}
                                 </div>
                               </td>
-                              <td className="td-mono">{line.oem || '—'}</td>
+                              <td className="td-mono td-oem">{line.oem || '—'}</td>
                               <td className="td-muted">{line.warehouse}</td>
                               <td>
                                 <input
                                   type="number"
+                                  step="any"
                                   className="cell-input"
                                   min={0}
-                                  step={line.unit === 'л' ? 0.5 : 1}
                                   value={line.qty}
                                   onChange={(e) =>
                                     setDraft({
@@ -969,9 +1032,9 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               <td>
                                 <input
                                   type="number"
+                                  step="any"
                                   className="cell-input"
                                   min={0}
-                                  step={10}
                                   value={line.price}
                                   onChange={(e) =>
                                     setDraft({
@@ -991,6 +1054,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               <td>
                                 <input
                                   type="number"
+                                  step="any"
                                   className="cell-input"
                                   min={0}
                                   max={100}

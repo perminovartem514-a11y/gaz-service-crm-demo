@@ -49,6 +49,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   onReceiveSupplierOrder,
 }) => {
   const [subTab, setSubTab] = useState<WhSubTab>('stock');
+  const [formError, setFormError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
   const [onlyQuick, setOnlyQuick] = useState(false);
@@ -118,7 +119,11 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   const handleReceiptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const qty = Number(rcptQty);
-    if (!rcptItemId || !Number.isFinite(qty) || qty <= 0) return;
+    if (!rcptItemId || !Number.isFinite(qty) || qty <= 0) {
+      setFormError('Поступление не проведено: укажите позицию и количество больше 0.');
+      return;
+    }
+    setFormError(null);
     const item = warehouse.find((w) => w.id === rcptItemId);
     onAddReceipt({
       itemId: rcptItemId,
@@ -133,7 +138,11 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   const handleAdjustmentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const newQty = Number(adjNewQty);
-    if (!adjItemId || !Number.isFinite(newQty) || newQty < 0) return;
+    if (!adjItemId || !Number.isFinite(newQty) || newQty < 0) {
+      setFormError('Корректировка не применена: укажите позицию и фактический остаток (0 или больше).');
+      return;
+    }
+    setFormError(null);
     onAddAdjustment({
       itemId: adjItemId,
       newQty,
@@ -300,8 +309,13 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
       {/* SUBTAB: RECEIPTS */}
       {subTab === 'receipts' && (
         <div className="split-panel">
-          <form className="panel-card" onSubmit={handleReceiptSubmit}>
+          <form className="panel-card" onSubmit={handleReceiptSubmit} noValidate>
             <h3>Оприходовать товар на склад</h3>
+            {formError && (
+              <div className="error-banner" role="alert" style={{ marginBottom: 10 }}>
+                {formError}
+              </div>
+            )}
             <div className="form-grid-2">
               <label className="form-field">
                 <span>Позиция</span>
@@ -324,8 +338,8 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                 <span>Количество (можно дробное)</span>
                 <input
                   type="number"
+                  step="any"
                   min={0.1}
-                  step={0.5}
                   value={rcptQty}
                   onChange={(e) => setRcptQty(e.target.value)}
                   required
@@ -335,8 +349,8 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                 <span>Цена закупки, ₽</span>
                 <input
                   type="number"
+                  step="any"
                   min={0}
-                  step={10}
                   value={rcptPrice}
                   onChange={(e) => setRcptPrice(e.target.value)}
                   placeholder="Текущая закупочная"
@@ -399,8 +413,13 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
       {/* SUBTAB: ADJUSTMENTS */}
       {subTab === 'adjustments' && (
         <div className="split-panel">
-          <form className="panel-card" onSubmit={handleAdjustmentSubmit}>
+          <form className="panel-card" onSubmit={handleAdjustmentSubmit} noValidate>
             <h3>Инвентаризация / корректировка остатка</h3>
+            {formError && (
+              <div className="error-banner" role="alert" style={{ marginBottom: 10 }}>
+                {formError}
+              </div>
+            )}
             <div className="form-grid-3">
               <label className="form-field">
                 <span>Позиция</span>
@@ -423,8 +442,8 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                 <span>Фактический остаток</span>
                 <input
                   type="number"
+                  step="any"
                   min={0}
-                  step={0.5}
                   value={adjNewQty}
                   onChange={(e) => setAdjNewQty(e.target.value)}
                   required
