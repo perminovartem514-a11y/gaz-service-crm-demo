@@ -68,7 +68,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   };
 
   return (
-    <div className="tab-page">
+    <div className="tab-page with-subnav">
       <div className="tab-page-header">
         <div>
           <h1>Отчёты</h1>

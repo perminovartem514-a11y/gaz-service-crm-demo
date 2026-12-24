@@ -60,6 +60,29 @@ export const ReportsIcon: React.FC<{ active?: boolean }> = ({ active }) => (
   </svg>
 );
 
+export const PlusIcon: React.FC<{ active?: boolean }> = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="5" y="3" width="14" height="18" rx="1" />
+    <path d="M12 8v7M8.5 11.5h7" />
+  </svg>
+);
+
+export const ReceiptIcon: React.FC<{ active?: boolean }> = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 13l2-7h12l2 7" />
+    <path d="M4 13v6h16v-6" />
+    <path d="M12 3v6M9.5 6.5L12 9l2.5-2.5" />
+  </svg>
+);
+
+export const AdjustIcon: React.FC<{ active?: boolean }> = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+    <circle cx="16" cy="7" r="2" />
+    <circle cx="8" cy="17" r="2" />
+  </svg>
+);
+
 export const SearchIcon: React.FC = () => (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <circle cx="11" cy="11" r="7" />

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   StockAdjustment,
   StockReceipt,
@@ -13,9 +13,12 @@ import { getStockStatus } from '../logic/inventory';
 import { calcRequiredOrders } from '../logic/reports';
 import { WarehouseItemModal } from './WarehouseItemModal';
 
-type WhSubTab = 'stock' | 'receipts' | 'adjustments' | 'supplier_orders';
+export type WhSubTab = 'stock' | 'receipts' | 'adjustments' | 'supplier_orders';
 
 interface WarehouseTabProps {
+  requestedSubTab?: WhSubTab;
+  subTabSeq?: number;
+  onSubTabChange?: (sub: WhSubTab) => void;
   warehouse: WarehouseItem[];
   workOrders: WorkOrder[];
   receipts: StockReceipt[];
@@ -36,6 +39,9 @@ interface WarehouseTabProps {
 }
 
 export const WarehouseTab: React.FC<WarehouseTabProps> = ({
+  requestedSubTab,
+  subTabSeq,
+  onSubTabChange,
   warehouse,
   workOrders,
   receipts,
@@ -48,7 +54,15 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   onCreateSupplierOrder,
   onReceiveSupplierOrder,
 }) => {
-  const [subTab, setSubTab] = useState<WhSubTab>('stock');
+  const [subTab, setSubTabState] = useState<WhSubTab>(requestedSubTab ?? 'stock');
+  useEffect(() => {
+    if (requestedSubTab) setSubTabState(requestedSubTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedSubTab, subTabSeq]);
+  const setSubTab = (sub: WhSubTab) => {
+    setSubTabState(sub);
+    onSubTabChange?.(sub);
+  };
   const [formError, setFormError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
@@ -151,10 +165,10 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   };
 
   return (
-    <div className="tab-page">
+    <div className="tab-page with-subnav">
       <div className="tab-page-header">
         <div>
-          <h1>Склад</h1>
+          <h1>Товары</h1>
           <p>
             Кликните по любой позиции, чтобы редактировать карточку, OEM, цены и мин. остаток · Ниже минимума: <b>{lowCount}</b>
           </p>
@@ -248,6 +262,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                   <th>Закупка</th>
                   <th>Продажа</th>
                   <th>Статус</th>
+                  <th className="th-actions" aria-label="Действия" />
                 </tr>
               </thead>
               <tbody>
@@ -290,12 +305,39 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                           {st === 'ok' ? 'ОК' : st === 'low' ? 'Мало' : 'Критично'}
                         </span>
                       </td>
+                      <td className="td-actions" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="row-action-btn"
+                          title="Открыть карточку"
+                          aria-label={`Открыть карточку: ${item.name}`}
+                          onClick={() => {
+                            setIsNewItem(false);
+                            setEditingItem(item);
+                          }}
+                        >
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                        </button>
+                        <button
+                          type="button"
+                          className="row-action-btn row-action-del"
+                          title="Удалить позицию"
+                          aria-label={`Удалить позицию: ${item.name}`}
+                          onClick={() => {
+                            if (window.confirm(`Удалить позицию «${item.name}» со склада?`)) {
+                              onDeleteItem(item.id);
+                            }
+                          }}
+                        >
+                          ×
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
                 {filteredItems.length === 0 && (
                   <tr>
-                    <td colSpan={11} className="empty-row">
+                    <td colSpan={12} className="empty-row">
                       Ничего не найдено по текущим фильтрам
                     </td>
                   </tr>
