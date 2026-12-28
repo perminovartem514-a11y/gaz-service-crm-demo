@@ -433,8 +433,9 @@ button, input, select, textarea {
 
 .hours-head-track {
   flex: 1;
+  min-width: 0;
   display: grid;
-  grid-template-columns: repeat(16, 1fr);
+  grid-template-columns: repeat(16, minmax(0, 1fr));
   position: relative;
 }
 
@@ -490,6 +491,7 @@ button, input, select, textarea {
 
 .post-timeline {
   flex: 1;
+  min-width: 0;
   position: relative;
 }
 
@@ -497,7 +499,7 @@ button, input, select, textarea {
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: repeat(32, 1fr);
+  grid-template-columns: repeat(32, minmax(0, 1fr));
 }
 
 .half-cell {
@@ -536,6 +538,7 @@ button, input, select, textarea {
   position: absolute;
   top: 6px;
   bottom: 6px;
+  min-width: 0;
   border-radius: 5px;
   color: #ffffff;
   padding: 6px 8px;
@@ -605,7 +608,7 @@ button, input, select, textarea {
 
 .week-header-row, .week-post-row {
   display: grid;
-  grid-template-columns: 100px repeat(7, 1fr);
+  grid-template-columns: 100px repeat(7, minmax(0, 1fr));
 }
 
 .week-header-row {
@@ -673,6 +676,8 @@ button, input, select, textarea {
   flex-direction: column;
   gap: 5px;
   cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .week-cell:last-child {
@@ -694,6 +699,9 @@ button, input, select, textarea {
   font-size: 11.5px;
   line-height: 1.3;
   cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .week-card-line1 {
@@ -706,6 +714,9 @@ button, input, select, textarea {
 .week-card-line2 {
   opacity: 0.9;
   font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* === MONTH VIEW === */
@@ -717,7 +728,7 @@ button, input, select, textarea {
 
 .month-weekdays {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   background: #fafafa;
   border-bottom: 1px solid #dfe3e8;
 }
@@ -732,7 +743,7 @@ button, input, select, textarea {
 
 .month-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .month-cell {
@@ -784,6 +795,8 @@ button, input, select, textarea {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .month-more {
