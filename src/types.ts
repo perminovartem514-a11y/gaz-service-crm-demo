@@ -3,10 +3,12 @@ export type StatusId = string;
 export type NavTab =
   | 'calendar'
   | 'orders'
+  | 'sales'
   | 'warehouse'
   | 'services'
   | 'clients'
   | 'staff'
+  | 'tasks'
   | 'reports';
 
 export type CalendarView = 'day' | 'week' | 'month';
@@ -99,6 +101,7 @@ export interface WarehouseItem {
   salePrice: number;
   quickAccess: boolean;
   marked: boolean;
+  deleted?: boolean;
 }
 
 export interface LinkedItemRef {
@@ -109,6 +112,8 @@ export interface LinkedItemRef {
 export interface ServiceItem {
   id: string;
   name: string;
+  code?: string;
+  complexity?: string;
   category: string;
   taxSystem: TaxSystem;
   quickAccess: boolean;
@@ -132,12 +137,59 @@ export interface VehicleRecord {
   body?: string;
 }
 
+export type CounterpartyKind = 'person' | 'company';
+
+export interface ClientContract {
+  id: string;
+  name: string;
+  number?: string;
+  date?: string;
+}
+
+export interface ClientAppeal {
+  id: string;
+  date: string; // YYYY-MM-DDTHH:mm
+  type: 'Звонок' | 'Заявка с сайта' | 'Мессенджер' | 'Визит';
+  direction: 'Входящее' | 'Исходящее';
+  comment: string;
+  responsible?: string;
+}
+
 export interface ClientRecord {
   id: string;
   name: string;
+  category?: string;
   phone: string;
+  extraPhones?: string[];
   notes?: string;
   vehicles: VehicleRecord[];
+  /** Физлицо / Юрлицо. Если не задано — определяется по названию. */
+  kind?: CounterpartyKind;
+  birthDate?: string;
+  address?: string;
+  legalAddress?: string;
+  actualAddress?: string;
+  inn?: string;
+  ogrn?: string;
+  kpp?: string;
+  bank?: string;
+  bik?: string;
+  checkingAccount?: string;
+  corrAccount?: string;
+  contactPerson?: string;
+  email?: string;
+  discountCardId?: string;
+  contracts?: ClientContract[];
+  appeals?: ClientAppeal[];
+}
+
+export type StaffSalaryScheme = 'percent' | 'fixed' | 'hourly' | 'base' | 'timesheet' | 'extra';
+
+export interface StaffPassport {
+  seriesNumber: string;
+  issuedBy: string;
+  issueDate: string;
+  issuePlace: string;
 }
 
 export interface StaffMember {
@@ -146,7 +198,53 @@ export interface StaffMember {
   role: string;
   postId?: number;
   phone: string;
+  extraPhones?: string[];
+  hiredAt?: string;
+  birthDate?: string;
+  address?: string;
+  email?: string;
+  contactPerson?: string;
+  comment?: string;
+  systemAccess?: 'allowed' | 'denied';
+  accessRole?: string;
+  deleted?: boolean;
+  passport?: StaffPassport;
+  salaryScheme?: StaffSalaryScheme;
   defaultSalaryPercent: number;
+  fixedSalary?: number;
+  hourlyRate?: number;
+  baseSalary?: number;
+}
+
+export interface SalaryAccrual {
+  id: string;
+  date: string; // YYYY-MM-DDTHH:mm
+  staffId: string;
+  staffName: string;
+  amount: number;
+  comment: string;
+  workOrderNumber?: string;
+}
+
+export interface SalaryPayout {
+  id: string;
+  number: string;
+  createdAt: string;
+  docDate: string;
+  type: 'Выплата' | 'Аванс' | 'Премия';
+  staffId: string;
+  staffName: string;
+  article: string;
+  amount: number;
+  comment: string;
+}
+
+export type TimesheetCode = '8' | '12' | 'В' | 'Б' | 'О' | 'П' | 'К' | '';
+
+export interface TimesheetRecord {
+  staffId: string;
+  month: string; // YYYY-MM
+  days: Record<number, TimesheetCode>;
 }
 
 export interface WorkOrderServiceLine {
@@ -256,6 +354,9 @@ export interface WorkOrder {
 
 export interface StockReceipt {
   id: string;
+  number?: string;
+  invoiceNumber?: string;
+  invoiceDate?: string;
   date: string;
   itemId: string;
   itemName: string;
@@ -263,17 +364,58 @@ export interface StockReceipt {
   purchasePrice: number;
   supplier: string;
   comment: string;
+  createdBy?: string;
+}
+
+export interface StockAdjustmentLine {
+  id: string;
+  itemId: string;
+  name: string;
+  oem: string;
+  accountingQty: number;
+  factQty: number;
+  deviation: number;
+  price: number;
+  vatPct: number;
+  vatAmount: number;
+  total: number;
 }
 
 export interface StockAdjustment {
   id: string;
+  number?: string;
   date: string;
+  warehouse?: string;
+  withVat?: boolean;
+  counterparty?: string;
+  createdBy?: string;
   itemId: string;
   itemName: string;
   prevQty: number;
   newQty: number;
   delta: number;
   reason: string;
+  totalAmount?: number;
+  lines?: StockAdjustmentLine[];
+}
+
+export interface StockTransferLine {
+  id: string;
+  itemId: string;
+  name: string;
+  oem: string;
+  unit: UnitType;
+  qty: number;
+}
+
+export interface StockTransfer {
+  id: string;
+  number: string;
+  date: string;
+  fromWarehouse: string;
+  toWarehouse: string;
+  lines: StockTransferLine[];
+  comment: string;
 }
 
 export interface SupplierOrder {
@@ -289,8 +431,128 @@ export interface SupplierOrder {
   status: 'ordered' | 'received';
 }
 
+export type SaleStatus = 'draft' | 'shipped' | 'cancelled';
+export type SaleKind = 'retail' | 'wholesale';
+
+export const SALE_STATUS_LABELS: Record<SaleStatus, string> = {
+  draft: 'Черновик',
+  shipped: 'Отгружено',
+  cancelled: 'Отменено',
+};
+
+export const SALE_KIND_LABELS: Record<SaleKind, string> = {
+  retail: 'Розница',
+  wholesale: 'Опт',
+};
+
+export interface SaleLine {
+  id: string;
+  itemId: string;
+  name: string;
+  oem: string;
+  unit: UnitType;
+  qty: number;
+  price: number;
+  discountPct: number;
+}
+
+export interface Sale {
+  id: string;
+  number: string;
+  date: string; // YYYY-MM-DDTHH:mm
+  status: SaleStatus;
+  kind: SaleKind;
+  clientId?: string;
+  clientName: string;
+  lines: SaleLine[];
+  discountPct: number;
+  comment: string;
+  /** Idempotent map of itemId -> qty deducted from warehouse while status === 'shipped' */
+  deductedItems: Record<string, number>;
+}
+
+export type CustomerOrderStatus = 'new' | 'ordered' | 'ready' | 'shipped' | 'cancelled';
+
+export const CUSTOMER_ORDER_STATUS_LABELS: Record<CustomerOrderStatus, string> = {
+  new: 'Новый',
+  ordered: 'Заказан',
+  ready: 'Готов к выдаче',
+  shipped: 'Отгружен',
+  cancelled: 'Отменён',
+};
+
+export interface CustomerOrder {
+  id: string;
+  number: string;
+  createdAt: string; // YYYY-MM-DDTHH:mm
+  deliveryDate: string; // YYYY-MM-DD
+  clientId?: string;
+  clientName: string;
+  phone: string;
+  lines: SaleLine[];
+  discountPct: number;
+  status: CustomerOrderStatus;
+  comment: string;
+  linkedSaleId?: string;
+}
+
+export type TaskStatus = 'Новая' | 'В работе' | 'Выполнена';
+export type TaskPriority = 'low' | 'normal' | 'high';
+
+export const TASK_STATUSES: TaskStatus[] = ['Новая', 'В работе', 'Выполнена'];
+export const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
+  low: 'Низкий',
+  normal: 'Обычный',
+  high: 'Высокий',
+};
+
+/**
+ * Единый источник задач сервиса. Задачи с workOrderId показываются
+ * во вкладке «Задачи» карточки заказ-наряда (двусторонняя синхронизация).
+ */
+export type TaskBoardColumn = 'overdue' | 'todo' | 'done' | 'cancelled';
+
+export const TASK_BOARD_COLUMNS: { id: TaskBoardColumn; label: string; color: string }[] = [
+  { id: 'overdue', label: 'Просроченные', color: '#dc2626' },
+  { id: 'todo', label: 'Надо выполнить', color: '#2563eb' },
+  { id: 'done', label: 'Выполненные', color: '#16a34a' },
+  { id: 'cancelled', label: 'Отмененные', color: '#64748b' },
+];
+
+export interface TaskBoardSettings {
+  types: string[];
+  templates: string[];
+  messages: string[];
+}
+
+export interface CrmTask {
+  id: string;
+  title: string;
+  details?: string;
+  taskType?: string;
+  responsibleId?: string;
+  responsibleName?: string;
+  assigneeId: string;
+  assigneeName: string;
+  status: TaskStatus;
+  done: boolean;
+  cancelled?: boolean;
+  priority: TaskPriority;
+  dueDate?: string; // YYYY-MM-DD
+  createdAt: string; // YYYY-MM-DDTHH:mm
+  workOrderId?: string;
+  workOrderNumber?: string;
+  clientId?: string;
+  clientName?: string;
+  clientPhone?: string;
+  vehiclePlate?: string;
+  vehicleVin?: string;
+  qty?: number;
+  price?: number;
+}
+
 export interface CrmState {
-  schemaVersion: 3;
+  schemaVersion: 4;
   bookings: Booking[];
   workOrders: WorkOrder[];
   warehouse: WarehouseItem[];
@@ -300,6 +562,17 @@ export interface CrmState {
   receipts: StockReceipt[];
   adjustments: StockAdjustment[];
   supplierOrders: SupplierOrder[];
+  sales: Sale[];
+  customerOrders?: CustomerOrder[];
+  transfers?: StockTransfer[];
+  salaryAccruals?: SalaryAccrual[];
+  salaryPayouts?: SalaryPayout[];
+  timesheets?: TimesheetRecord[];
+  taskSettings?: TaskBoardSettings;
+  warehouseCategories?: string[];
+  serviceCategories?: string[];
+  contractorCategories?: string[];
+  tasks: CrmTask[];
   settings: CrmSettings;
 }
 

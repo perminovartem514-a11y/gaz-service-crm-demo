@@ -1,4 +1,4 @@
-import { WorkOrder } from '../types';
+import { WorkOrder, WorkOrderServiceLine } from '../types';
 
 export function roundQty(n: number): number {
   if (!Number.isFinite(n)) return 0;
@@ -117,4 +117,14 @@ export function calcWorkOrderTotals(order: WorkOrder): WorkOrderTotals {
     totalLaborFot,
     grossProfit,
   };
+}
+
+export function calcServiceLineSalary(
+  line: Pick<WorkOrderServiceLine, 'qty' | 'price' | 'discountPct' | 'salaryType' | 'salaryValue'>
+): number {
+  const lineTotal = calcLineTotal(line.qty, line.price, line.discountPct);
+  if (line.salaryType === 'fixed') {
+    return roundMoney(clampNonNegative(line.salaryValue) * clampNonNegative(line.qty));
+  }
+  return roundMoney(lineTotal * (clampPct(line.salaryValue) / 100));
 }

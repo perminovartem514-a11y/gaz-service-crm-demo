@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   StockAdjustment,
   StockReceipt,
+  StockTransfer,
   SupplierOrder,
   WarehouseItem,
   WorkOrder,
@@ -9,90 +10,247 @@ import {
   formatQty,
   makeId,
 } from '../types';
-import { getStockStatus } from '../logic/inventory';
+import { calcAdjustmentLine, getStockStatus } from '../logic/inventory';
 import { calcRequiredOrders } from '../logic/reports';
 import { WarehouseItemModal } from './WarehouseItemModal';
 
-type WhSubTab = 'stock' | 'receipts' | 'adjustments' | 'supplier_orders';
+type WhSubTab =
+  | 'goods'
+  | 'suppliers'
+  | 'receipts'
+  | 'adjustments'
+  | 'transfers'
+  | 'supplier_orders'
+  | 'catalogs'
+  | 'trash';
 
 interface WarehouseTabProps {
   warehouse: WarehouseItem[];
   workOrders: WorkOrder[];
   receipts: StockReceipt[];
   adjustments: StockAdjustment[];
+  transfers: StockTransfer[];
   supplierOrders: SupplierOrder[];
+  categories: string[];
+  onAddCategory: (name: string) => void;
   onSaveItem: (item: WarehouseItem, isNew: boolean) => void;
   onDeleteItem: (itemId: string) => void;
+  onRestoreItem: (itemId: string) => void;
+  onPermanentDeleteItem: (itemId: string) => void;
   onAddReceipt: (input: {
     itemId: string;
     qty: number;
     purchasePrice: number;
     supplier: string;
+    invoiceNumber: string;
+    invoiceDate: string;
     comment: string;
   }) => void;
-  onAddAdjustment: (input: { itemId: string; newQty: number; reason: string }) => void;
+  onAddMultiAdjustment: (input: {
+    warehouseName: string;
+    withVat: boolean;
+    counterparty: string;
+    reason: string;
+    lines: { itemId: string; factQty: number; price: number; vatPct: number }[];
+  }) => void;
+  onAddTransfer: (input: {
+    fromWarehouse: string;
+    toWarehouse: string;
+    lines: { itemId: string; qty: number }[];
+    comment: string;
+  }) => void;
   onCreateSupplierOrder: (item: WarehouseItem, qty: number, supplier: string) => void;
   onReceiveSupplierOrder: (orderId: string) => void;
 }
+
+const SUPPLIER_DEMO_OFFERS = [
+  { oem: 'DEMO-ACT-0928', brand: 'DemoFuel', desc: 'Актуатор ТНВД (ДВС 2.8 Cummins ISF)', supplier: 'ООО «ГАЗ-Деталь Опт»', price: 11200, days: '1–2 дня' },
+  { oem: 'DEMO-CLT-NEXT', brand: 'DemoDrive', desc: 'Комплект сцепления ГАЗель Next (диск + корзина + выжимной)', supplier: 'ООО «ГАЗ-Деталь Опт»', price: 10150, days: 'В наличии' },
+  { oem: 'DEMO-OIL-1040', brand: 'DemoOil', desc: 'Масло моторное полусинтетическое 10W-40 бочка 200 л', supplier: 'ООО «ДемоОйл Поставка»', price: 470, days: '1 день' },
+  { oem: 'DEMO-VLV-IN28', brand: 'DemoMotor', desc: 'Клапан впускной ДВС 2.8 (оригинал)', supplier: 'ООО «ГАЗ-Деталь Опт»', price: 610, days: '2 дня' },
+  { oem: 'DEMO-BRK-PAD', brand: 'DemoBrake', desc: 'Колодки тормозные задние ГАЗель Next/Бизнес', supplier: 'ООО «ГАЗ-Деталь Опт»', price: 1850, days: 'В наличии' },
+  { oem: 'DEMO-STR-28', brand: 'DemoElectro', desc: 'Стартер редукторный 12В ДВС 2.8', supplier: 'ООО «ГАЗ-Деталь Опт»', price: 8900, days: '2–3 дня' },
+];
+
+const GAZ_CATALOG_MODELS = [
+  {
+    vinPrefix: 'X96A21',
+    brand: 'ГАЗ',
+    model: 'ГАЗель Next (A21R22 / A21R32)',
+    engine: 'Cummins ISF 2.8 / G21A',
+    parts: [
+      { oem: 'DEMO-FLT-OIL28', name: 'Фильтр масляный ДВС 2.8', group: 'ТО и фильтры' },
+      { oem: 'DEMO-CLT-NEXT', name: 'Комплект сцепления ГАЗель Next', group: 'Трансмиссия' },
+      { oem: 'DEMO-ACT-0928', name: 'Актуатор ТНВД (дозатор)', group: 'Топливная система' },
+      { oem: 'DEMO-BRK-PAD', name: 'Колодки тормозные задние', group: 'Тормозная система' },
+    ],
+  },
+  {
+    vinPrefix: 'X96330',
+    brand: 'ГАЗ',
+    model: 'ГАЗель Бизнес (3302 / 2705)',
+    engine: 'УМЗ-4216 / EvoTech 2.7 / ISF 2.8',
+    parts: [
+      { oem: 'DEMO-GSK-5255', name: 'Прокладка клапанной крышки', group: 'Двигатель' },
+      { oem: 'DEMO-BLT-6PK', name: 'Ремень приводной поликлиновой', group: 'Двигатель' },
+      { oem: 'DEMO-STR-28', name: 'Стартер редукторный 12В', group: 'Электрика' },
+    ],
+  },
+  {
+    vinPrefix: 'X96C41',
+    brand: 'ГАЗ',
+    model: 'ГАЗон Next (C41R13 / C41R33)',
+    engine: 'ЯМЗ-53443 4.4D',
+    parts: [
+      { oem: 'DEMO-OIL-1040', name: 'Масло моторное 10W-40 (дизель)', group: 'ТО и фильтры' },
+      { oem: 'DEMO-ACT-0928', name: 'Актуатор ТНВД', group: 'Топливная система' },
+      { oem: 'DEMO-VLV-IN28', name: 'Клапан впускной', group: 'Двигатель' },
+    ],
+  },
+  {
+    vinPrefix: 'X96A31',
+    brand: 'ГАЗ',
+    model: 'Соболь NN (A31R22)',
+    engine: 'G21A / ISF 2.8',
+    parts: [
+      { oem: 'DEMO-FLT-OIL28', name: 'Фильтр масляный', group: 'ТО и фильтры' },
+      { oem: 'DEMO-STR-28', name: 'Стартер редукторный', group: 'Электрика' },
+    ],
+  },
+];
+
+const GOODS_COLS = [
+  { id: 'name', label: 'Наименование' },
+  { id: 'oem', label: 'OEM' },
+  { id: 'manufacturer', label: 'Бренд' },
+  { id: 'warehouse', label: 'Склад' },
+  { id: 'stockQty', label: 'Наличие' },
+  { id: 'salePrice', label: 'Цена' },
+  { id: 'demand', label: 'Заявки' },
+  { id: 'category', label: 'Категория' },
+] as const;
 
 export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   warehouse,
   workOrders,
   receipts,
   adjustments,
+  transfers,
   supplierOrders,
+  categories,
+  onAddCategory,
   onSaveItem,
   onDeleteItem,
+  onRestoreItem,
+  onPermanentDeleteItem,
   onAddReceipt,
-  onAddAdjustment,
+  onAddMultiAdjustment,
+  onAddTransfer,
   onCreateSupplierOrder,
   onReceiveSupplierOrder,
 }) => {
-  const [subTab, setSubTab] = useState<WhSubTab>('stock');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [subTab, setSubTab] = useState<WhSubTab>('goods');
   const [search, setSearch] = useState('');
-  const [onlyLow, setOnlyLow] = useState(false);
-  const [onlyQuick, setOnlyQuick] = useState(false);
-  const [onlyMarked, setOnlyMarked] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
+  const [colPickerOpen, setColPickerOpen] = useState(false);
+  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>({
+    name: true,
+    oem: true,
+    manufacturer: false,
+    warehouse: true,
+    stockQty: true,
+    salePrice: true,
+    demand: true,
+    category: false,
+  });
 
   const [editingItem, setEditingItem] = useState<WarehouseItem | null>(null);
   const [isNewItem, setIsNewItem] = useState(false);
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
 
-  // Receipt form state
-  const [rcptItemId, setRcptItemId] = useState(warehouse[0]?.id ?? '');
+  // Suppliers search
+  const [supplierOemQuery, setSupplierOemQuery] = useState('');
+
+  // Receipt modal
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [rcptItemId, setRcptItemId] = useState('');
   const [rcptQty, setRcptQty] = useState('10');
   const [rcptPrice, setRcptPrice] = useState('');
-  const [rcptSupplier, setRcptSupplier] = useState('ООО «ДемоЗапчасти»');
+  const [rcptSupplier, setRcptSupplier] = useState('ООО «ГАЗ-Деталь Опт»');
+  const [rcptInvNum, setRcptInvNum] = useState('');
+  const [rcptInvDate, setRcptInvDate] = useState(new Date().toISOString().slice(0, 10));
   const [rcptComment, setRcptComment] = useState('');
 
-  // Adjustment form state
-  const [adjItemId, setAdjItemId] = useState(warehouse[0]?.id ?? '');
-  const [adjNewQty, setAdjNewQty] = useState('0');
-  const [adjReason, setAdjReason] = useState('Инвентаризация');
+  // Multi-line Splus Adjustment modal
+  const [adjModalOpen, setAdjModalOpen] = useState(false);
+  const [adjWarehouse, setAdjWarehouse] = useState('Основной склад');
+  const [adjWithVat, setAdjWithVat] = useState(false);
+  const [adjCounterparty, setAdjCounterparty] = useState('Инвентаризация склада');
+  const [adjReason, setAdjReason] = useState('Плановая инвентаризация');
+  const [adjPickItemId, setAdjPickItemId] = useState('');
+  const [adjLines, setAdjLines] = useState<
+    { itemId: string; factQty: number; price: number; vatPct: number }[]
+  >([]);
+
+  // Transfer modal
+  const [trModalOpen, setTrModalOpen] = useState(false);
+  const [trFrom, setTrFrom] = useState('Основной склад');
+  const [trTo, setTrTo] = useState('Склад моторного цеха');
+  const [trComment, setTrComment] = useState('');
+  const [trPickItemId, setTrPickItemId] = useState('');
+  const [trLines, setTrLines] = useState<{ itemId: string; qty: number }[]>([]);
+
+  // Supplier order modal
+  const [soModalOpen, setSoModalOpen] = useState(false);
+  const [soItemId, setSoItemId] = useState('');
+  const [soQty, setSoQty] = useState('5');
+  const [soSupplier, setSoSupplier] = useState('ООО «ГАЗ-Деталь Опт»');
+
+  // Catalogs state
+  const [vinInput, setVinInput] = useState('');
+  const [catBrand, setCatBrand] = useState('ГАЗ');
+  const [catModel, setCatModel] = useState(GAZ_CATALOG_MODELS[0]!.model);
+
+  const activeItems = useMemo(() => warehouse.filter((w) => !w.deleted), [warehouse]);
+  const trashedItems = useMemo(() => warehouse.filter((w) => Boolean(w.deleted)), [warehouse]);
+
+  const warehouseNames = useMemo(() => {
+    const set = new Set<string>(['Основной склад', 'Склад моторного цеха']);
+    for (const w of activeItems) set.add(w.warehouse);
+    return Array.from(set);
+  }, [activeItems]);
+
+  const allCategories = useMemo(() => {
+    const set = new Set<string>(categories);
+    for (const w of activeItems) if (w.category) set.add(w.category);
+    return Array.from(set).sort();
+  }, [categories, activeItems]);
+
+  const demandMap = useMemo(() => {
+    const rows = calcRequiredOrders(activeItems, workOrders, true);
+    const map = new Map<string, number>();
+    for (const r of rows) map.set(r.itemId, r.demandQty);
+    return map;
+  }, [activeItems, workOrders]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return warehouse.filter((item) => {
-      if (onlyLow && getStockStatus(item) === 'ok') return false;
-      if (onlyQuick && !item.quickAccess) return false;
-      if (onlyMarked && !item.marked) return false;
-      if (q) {
-        const hay = `${item.name} ${item.oem} ${item.category} ${item.manufacturer}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+    return activeItems.filter((item) => {
+      if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
+      if (warehouseFilter !== 'all' && item.warehouse !== warehouseFilter) return false;
+      if (
+        q &&
+        !(item.name + ' ' + item.oem + ' ' + item.manufacturer + ' ' + item.category)
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
       }
       return true;
     });
-  }, [warehouse, search, onlyLow, onlyQuick, onlyMarked]);
-
-  const deficitRows = useMemo(
-    () => calcRequiredOrders(warehouse, workOrders, false),
-    [warehouse, workOrders]
-  );
-
-  const lowCount = useMemo(
-    () => warehouse.filter((w) => getStockStatus(w) !== 'ok').length,
-    [warehouse]
-  );
+  }, [activeItems, selectedCategory, warehouseFilter, search]);
 
   const openNewItem = () => {
     setIsNewItem(true);
@@ -100,9 +258,9 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
       id: makeId('wh'),
       name: '',
       oem: '',
-      category: 'Запчасти',
-      manufacturer: '',
-      warehouse: 'Основной склад',
+      category: selectedCategory !== 'all' ? selectedCategory : allCategories[0] ?? 'Расходники',
+      manufacturer: 'ГАЗ',
+      warehouse: warehouseFilter !== 'all' ? warehouseFilter : 'Основной склад',
       unit: 'шт',
       type: 'product',
       barcode: '',
@@ -116,341 +274,979 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
     });
   };
 
-  const handleReceiptSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const qty = Number(rcptQty);
-    if (!rcptItemId || !Number.isFinite(qty) || qty <= 0) {
-      setFormError('Поступление не проведено: укажите позицию и количество больше 0.');
-      return;
-    }
-    setFormError(null);
-    const item = warehouse.find((w) => w.id === rcptItemId);
-    onAddReceipt({
-      itemId: rcptItemId,
-      qty,
-      purchasePrice: rcptPrice ? Number(rcptPrice) : item?.purchasePrice ?? 0,
-      supplier: rcptSupplier,
-      comment: rcptComment,
-    });
-    setRcptComment('');
+  const openNewAdjustment = () => {
+    const whItems = activeItems.filter((w) => w.warehouse === adjWarehouse);
+    const first = whItems[0] ?? activeItems[0];
+    setAdjLines(
+      first
+        ? [{ itemId: first.id, factQty: first.stockQty, price: first.purchasePrice, vatPct: 20 }]
+        : []
+    );
+    setAdjPickItemId(first?.id ?? '');
+    setAdjModalOpen(true);
   };
 
-  const handleAdjustmentSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const newQty = Number(adjNewQty);
-    if (!adjItemId || !Number.isFinite(newQty) || newQty < 0) {
-      setFormError('Корректировка не применена: укажите позицию и фактический остаток (0 или больше).');
-      return;
-    }
-    setFormError(null);
-    onAddAdjustment({
-      itemId: adjItemId,
-      newQty,
-      reason: adjReason,
-    });
+  const openNewTransfer = () => {
+    const srcItems = activeItems.filter((w) => w.warehouse === trFrom && w.stockQty > 0);
+    const first = srcItems[0];
+    setTrLines(first ? [{ itemId: first.id, qty: 1 }] : []);
+    setTrPickItemId(first?.id ?? '');
+    setTrComment('');
+    setTrModalOpen(true);
   };
+
+  const matchedCatalog = useMemo(() => {
+    const v = vinInput.trim().toUpperCase();
+    if (v.length >= 4) {
+      const byVin = GAZ_CATALOG_MODELS.find((m) => v.startsWith(m.vinPrefix) || m.model.toUpperCase().includes(v));
+      if (byVin) return byVin;
+    }
+    return GAZ_CATALOG_MODELS.find((m) => m.brand === catBrand && m.model === catModel) ?? GAZ_CATALOG_MODELS[0]!;
+  }, [vinInput, catBrand, catModel]);
+
+  const supplierMatches = useMemo(() => {
+    const q = supplierOemQuery.trim().toLowerCase();
+    if (!q) return SUPPLIER_DEMO_OFFERS;
+    return SUPPLIER_DEMO_OFFERS.filter((o) =>
+      (o.oem + ' ' + o.brand + ' ' + o.desc + ' ' + o.supplier).toLowerCase().includes(q)
+    );
+  }, [supplierOemQuery]);
+
+  const TABS: { id: WhSubTab; label: string }[] = [
+    { id: 'goods', label: 'Товары (' + activeItems.length + ')' },
+    { id: 'suppliers', label: 'У поставщиков' },
+    { id: 'receipts', label: 'Поступления (' + receipts.length + ')' },
+    { id: 'adjustments', label: 'Корректировка (' + adjustments.length + ')' },
+    { id: 'transfers', label: 'Перемещение (' + transfers.length + ')' },
+    { id: 'supplier_orders', label: 'Заказы поставщикам (' + supplierOrders.length + ')' },
+    { id: 'catalogs', label: 'Каталоги' },
+    { id: 'trash', label: 'Корзина (' + trashedItems.length + ')' },
+  ];
 
   return (
     <div className="tab-page">
       <div className="tab-page-header">
         <div>
           <h1>Склад</h1>
-          <p>
-            Кликните по любой позиции, чтобы редактировать карточку, OEM, цены и мин. остаток · Ниже минимума: <b>{lowCount}</b>
-          </p>
+          <p>Учёт запчастей, поступлений, инвентаризаций и перемещений между складами</p>
         </div>
-        <button type="button" className="btn-primary" onClick={openNewItem}>
-          + Новый товар
-        </button>
+        <div className="header-actions-inline">
+          {subTab === 'goods' && (
+            <>
+              <button type="button" className="btn-outline" onClick={() => setCatModalOpen(true)}>
+                + Добавить категорию
+              </button>
+              <div className="col-picker-wrap">
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => setColPickerOpen((v) => !v)}
+                >
+                  Столбцы ▾
+                </button>
+                {colPickerOpen && (
+                  <div className="col-picker-menu">
+                    {GOODS_COLS.map((c) => (
+                      <label key={c.id} className="col-picker-item">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(visibleCols[c.id])}
+                          onChange={(e) =>
+                            setVisibleCols((p) => ({ ...p, [c.id]: e.target.checked }))
+                          }
+                        />
+                        <span>{c.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button type="button" className="btn-primary" onClick={openNewItem}>
+                + Добавить товар
+              </button>
+            </>
+          )}
+          {subTab === 'receipts' && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                setRcptItemId(activeItems[0]?.id ?? '');
+                setReceiptModalOpen(true);
+              }}
+            >
+              + Добавить поступление
+            </button>
+          )}
+          {subTab === 'adjustments' && (
+            <button type="button" className="btn-primary" onClick={openNewAdjustment}>
+              + Добавить корректировку
+            </button>
+          )}
+          {subTab === 'transfers' && (
+            <button type="button" className="btn-primary" onClick={openNewTransfer}>
+              + Добавить перемещение
+            </button>
+          )}
+          {subTab === 'supplier_orders' && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                setSoItemId(activeItems[0]?.id ?? '');
+                setSoModalOpen(true);
+              }}
+            >
+              + Добавить заказ
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Subtabs */}
-      <div className="subtabs-bar">
-        <button
-          type="button"
-          className={`subtab-btn ${subTab === 'stock' ? 'active' : ''}`}
-          onClick={() => setSubTab('stock')}
-        >
-          Остатки ({warehouse.length})
-        </button>
-        <button
-          type="button"
-          className={`subtab-btn ${subTab === 'receipts' ? 'active' : ''}`}
-          onClick={() => setSubTab('receipts')}
-        >
-          Поступления ({receipts.length})
-        </button>
-        <button
-          type="button"
-          className={`subtab-btn ${subTab === 'adjustments' ? 'active' : ''}`}
-          onClick={() => setSubTab('adjustments')}
-        >
-          Корректировка ({adjustments.length})
-        </button>
-        <button
-          type="button"
-          className={`subtab-btn ${subTab === 'supplier_orders' ? 'active' : ''}`}
-          onClick={() => setSubTab('supplier_orders')}
-        >
-          Заказы поставщикам ({deficitRows.length})
-        </button>
+      {/* 8 Splus Warehouse Tabs */}
+      <div className="subtabs-bar scrollable-subtabs">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={'subtab-btn ' + (subTab === t.id ? 'active' : '')}
+            onClick={() => setSubTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      {/* SUBTAB: STOCK */}
-      {subTab === 'stock' && (
-        <>
+      {/* TAB 1: ТОВАРЫ */}
+      {subTab === 'goods' && (
+        <div className="folder-split-layout">
+          <aside className="folder-tree-panel">
+            <div className="folder-tree-title">Категории</div>
+            <button
+              type="button"
+              className={'folder-tree-item ' + (selectedCategory === 'all' ? 'active' : '')}
+              onClick={() => setSelectedCategory('all')}
+            >
+              <span>📁 Все товары</span>
+              <span className="folder-count">{activeItems.length}</span>
+            </button>
+            {allCategories.map((cat) => {
+              const cnt = activeItems.filter((w) => w.category === cat).length;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={'folder-tree-item ' + (selectedCategory === cat ? 'active' : '')}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  <span>📂 {cat}</span>
+                  <span className="folder-count">{cnt}</span>
+                </button>
+              );
+            })}
+          </aside>
+
+          <div className="folder-main-panel">
+            <div className="filter-bar">
+              <input
+                type="text"
+                className="filter-search"
+                placeholder="Поиск: введите наименование или OEM..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <select
+                className="post-select"
+                value={warehouseFilter}
+                onChange={(e) => setWarehouseFilter(e.target.value)}
+              >
+                <option value="all">Все склады</option>
+                {warehouseNames.map((wn) => (
+                  <option key={wn} value={wn}>
+                    {wn}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    {visibleCols.name && <th>Наименование</th>}
+                    {visibleCols.oem && <th>OEM</th>}
+                    {visibleCols.manufacturer && <th>Бренд</th>}
+                    {visibleCols.warehouse && <th>Склад</th>}
+                    {visibleCols.stockQty && <th className="num">Наличие</th>}
+                    {visibleCols.salePrice && <th className="num">Цена</th>}
+                    {visibleCols.demand && <th className="num">Заявки</th>}
+                    {visibleCols.category && <th>Категория</th>}
+                    <th className="num">Действия</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredItems.map((item) => {
+                    const st = getStockStatus(item);
+                    const dem = demandMap.get(item.id) ?? 0;
+                    return (
+                      <tr key={item.id}>
+                        {visibleCols.name && (
+                          <td className="font-medium">{item.name}</td>
+                        )}
+                        {visibleCols.oem && <td className="mono">{item.oem || '—'}</td>}
+                        {visibleCols.manufacturer && <td>{item.manufacturer || '—'}</td>}
+                        {visibleCols.warehouse && <td>{item.warehouse}</td>}
+                        {visibleCols.stockQty && (
+                          <td className="num mono">
+                            <span className={'stock-pill stock-' + st}>
+                              {formatQty(item.stockQty)} {item.unit}
+                            </span>
+                          </td>
+                        )}
+                        {visibleCols.salePrice && (
+                          <td className="num mono">{formatMoney(item.salePrice)}</td>
+                        )}
+                        {visibleCols.demand && (
+                          <td className="num mono">{dem > 0 ? formatQty(dem) : '0'}</td>
+                        )}
+                        {visibleCols.category && <td>{item.category}</td>}
+                        <td className="num row-actions-cell">
+                          <button
+                            type="button"
+                            className="icon-btn-sm"
+                            title="Редактировать"
+                            onClick={() => {
+                              setIsNewItem(false);
+                              setEditingItem({ ...item });
+                            }}
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn-sm danger"
+                            title="Переместить в корзину"
+                            onClick={() => onDeleteItem(item.id)}
+                          >
+                            ✕
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredItems.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="empty-table-cell">
+                        Товаров не найдено
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              <div className="table-footer-bar">
+                <span>Всего: {filteredItems.length} записей</span>
+                <span className="mono">
+                  Остаток в закупе:{' '}
+                  {formatMoney(
+                    filteredItems.reduce((s, w) => s + w.stockQty * w.purchasePrice, 0)
+                  )}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: У ПОСТАВЩИКОВ */}
+      {subTab === 'suppliers' && (
+        <div>
           <div className="filter-bar">
             <input
               type="text"
               className="filter-search"
-              placeholder="Поиск по названию, OEM, категории или бренду..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Номер запчасти (OEM), производитель или описание..."
+              value={supplierOemQuery}
+              onChange={(e) => setSupplierOemQuery(e.target.value)}
             />
-            <label className="filter-check">
-              <input
-                type="checkbox"
-                checked={onlyLow}
-                onChange={(e) => setOnlyLow(e.target.checked)}
-              />
-              <span>Ниже мин. остатка ({lowCount})</span>
-            </label>
-            <label className="filter-check">
-              <input
-                type="checkbox"
-                checked={onlyQuick}
-                onChange={(e) => setOnlyQuick(e.target.checked)}
-              />
-              <span>Быстрый доступ</span>
-            </label>
-            <label className="filter-check">
-              <input
-                type="checkbox"
-                checked={onlyMarked}
-                onChange={(e) => setOnlyMarked(e.target.checked)}
-              />
-              <span>Маркированный</span>
-            </label>
           </div>
-
-          <div className="card-table-wrap">
-            <table className="crm-table">
+          <div className="data-table-wrap">
+            <table className="data-table">
               <thead>
                 <tr>
-                  <th>Наименование</th>
-                  <th>OEM</th>
-                  <th>Категория</th>
+                  <th>Номер запчасти</th>
                   <th>Производитель</th>
-                  <th>Склад</th>
-                  <th>Ед.</th>
-                  <th>Наличие</th>
-                  <th>Мин. ост.</th>
-                  <th>Закупка</th>
-                  <th>Продажа</th>
-                  <th>Статус</th>
+                  <th>Описание</th>
+                  <th>Поставщик</th>
+                  <th>Срок</th>
+                  <th className="num">Цена закупки</th>
+                  <th className="num">Заказ</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredItems.map((item) => {
-                  const st = getStockStatus(item);
+                {supplierMatches.map((o) => (
+                  <tr key={o.oem}>
+                    <td className="mono font-medium">{o.oem}</td>
+                    <td>{o.brand}</td>
+                    <td>{o.desc}</td>
+                    <td>{o.supplier}</td>
+                    <td>{o.days}</td>
+                    <td className="num mono">{formatMoney(o.price)}</td>
+                    <td className="num">
+                      <button
+                        type="button"
+                        className="btn-xs-outline"
+                        onClick={() => {
+                          const existing = activeItems.find((w) => w.oem === o.oem);
+                          const target: WarehouseItem = existing ?? {
+                            id: makeId('wh'),
+                            name: o.desc,
+                            oem: o.oem,
+                            category: 'Расходники',
+                            manufacturer: o.brand,
+                            warehouse: 'Основной склад',
+                            unit: 'шт',
+                            type: 'product',
+                            barcode: '',
+                            taxSystem: 'УСН',
+                            minStock: 1,
+                            stockQty: 0,
+                            purchasePrice: o.price,
+                            salePrice: Math.round(o.price * 1.35),
+                            quickAccess: false,
+                            marked: false,
+                          };
+                          onCreateSupplierOrder(target, 2, o.supplier);
+                          setSubTab('supplier_orders');
+                        }}
+                      >
+                        + В заказ
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="table-footer-bar">
+              <span>Найдено предложений: {supplierMatches.length}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: ПОСТУПЛЕНИЯ (БЕЗ ОПЛАЧЕНО) */}
+      {subTab === 'receipts' && (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>№</th>
+                <th>№ накладной</th>
+                <th>Дата накладной</th>
+                <th>Дата создания</th>
+                <th>Контрагент</th>
+                <th>Товар</th>
+                <th className="num">Кол-во</th>
+                <th className="num">Сумма</th>
+                <th>Комментарий</th>
+                <th>Создал</th>
+              </tr>
+            </thead>
+            <tbody>
+              {receipts.map((r, idx) => (
+                <tr key={r.id}>
+                  <td className="mono">{r.number ?? receipts.length - idx}</td>
+                  <td className="mono">{r.invoiceNumber || '—'}</td>
+                  <td className="mono">{r.invoiceDate || r.date.slice(0, 10)}</td>
+                  <td className="mono">{r.date}</td>
+                  <td>{r.supplier}</td>
+                  <td className="font-medium">{r.itemName}</td>
+                  <td className="num mono">+{formatQty(r.qty)}</td>
+                  <td className="num mono font-medium">
+                    {formatMoney(r.qty * r.purchasePrice)}
+                  </td>
+                  <td className="muted-cell">{r.comment || '—'}</td>
+                  <td>{r.createdBy || 'Администратор'}</td>
+                </tr>
+              ))}
+              {receipts.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="empty-table-cell">
+                    Поступлений пока нет
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <div className="table-footer-bar">
+            <span>Всего: {receipts.length} записей</span>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: КОРРЕКТИРОВКА (ИНВЕНТАРИЗАЦИЯ) */}
+      {subTab === 'adjustments' && (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>№</th>
+                <th>Дата создания</th>
+                <th>Склад</th>
+                <th>Контрагент / Основание</th>
+                <th>Позиции</th>
+                <th className="num">Отклонение</th>
+                <th className="num">Сумма</th>
+                <th>Комментарий</th>
+                <th>Создал</th>
+              </tr>
+            </thead>
+            <tbody>
+              {adjustments.map((a, idx) => (
+                <tr key={a.id}>
+                  <td className="mono">{a.number ?? adjustments.length - idx}</td>
+                  <td className="mono">{a.date}</td>
+                  <td>{a.warehouse || 'Основной склад'}</td>
+                  <td>{a.counterparty || 'Инвентаризация'}</td>
+                  <td className="font-medium">{a.itemName}</td>
+                  <td className="num mono">
+                    {a.delta > 0 ? '+' : ''}
+                    {formatQty(a.delta)}
+                  </td>
+                  <td className="num mono">
+                    {a.totalAmount !== undefined ? formatMoney(a.totalAmount) : '—'}
+                  </td>
+                  <td className="muted-cell">{a.reason}</td>
+                  <td>{a.createdBy || 'Администратор'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="table-footer-bar">
+            <span>Всего: {adjustments.length} записей</span>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: ПЕРЕМЕЩЕНИЕ */}
+      {subTab === 'transfers' && (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>№</th>
+                <th>Дата создания</th>
+                <th>Склад источник</th>
+                <th>Склад получатель</th>
+                <th>Позиции</th>
+                <th>Комментарий</th>
+              </tr>
+            </thead>
+            <tbody>
+              {transfers.map((tr) => (
+                <tr key={tr.id}>
+                  <td className="mono">{tr.number}</td>
+                  <td className="mono">{tr.date}</td>
+                  <td>{tr.fromWarehouse}</td>
+                  <td className="font-medium">{tr.toWarehouse}</td>
+                  <td>
+                    {tr.lines.map((l) => l.name + ' (' + formatQty(l.qty) + ' ' + l.unit + ')').join(', ')}
+                  </td>
+                  <td className="muted-cell">{tr.comment || '—'}</td>
+                </tr>
+              ))}
+              {transfers.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="empty-table-cell">
+                    Перемещений между складами пока нет
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <div className="table-footer-bar">
+            <span>Всего: {transfers.length} записей</span>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: ЗАКАЗЫ ПОСТАВЩИКАМ */}
+      {subTab === 'supplier_orders' && (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>№</th>
+                <th>Дата</th>
+                <th>Организация</th>
+                <th>Позиция</th>
+                <th className="num">Кол-во</th>
+                <th className="num">Сумма</th>
+                <th>Статус</th>
+                <th className="num">Действие</th>
+              </tr>
+            </thead>
+            <tbody>
+              {supplierOrders.map((so, idx) => (
+                <tr key={so.id}>
+                  <td className="mono">{supplierOrders.length - idx}</td>
+                  <td className="mono">{so.date}</td>
+                  <td>{so.supplier}</td>
+                  <td className="font-medium">
+                    {so.itemName} <span className="muted-cell mono">({so.oem})</span>
+                  </td>
+                  <td className="num mono">
+                    {formatQty(so.qty)} {so.unit}
+                  </td>
+                  <td className="num mono font-medium">
+                    {formatMoney(so.qty * so.purchasePrice)}
+                  </td>
+                  <td>
+                    <span className={'badge-pill ' + (so.status === 'received' ? 'badge-sale-shipped' : 'badge-co-ordered')}>
+                      {so.status === 'received' ? 'Оприходован' : 'Заказан'}
+                    </span>
+                  </td>
+                  <td className="num">
+                    {so.status === 'ordered' && (
+                      <button
+                        type="button"
+                        className="btn-xs-outline"
+                        onClick={() => onReceiveSupplierOrder(so.id)}
+                      >
+                        Оприходовать
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {supplierOrders.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="empty-table-cell">
+                    Заказов поставщикам нет
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <div className="table-footer-bar">
+            <span>Всего: {supplierOrders.length} записей</span>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 7: КАТАЛОГИ (VIN / FRAME + ПАРАМЕТРЫ ГАЗ) */}
+      {subTab === 'catalogs' && (
+        <div className="catalog-card">
+          <div className="form-grid-3">
+            <label className="field-label">
+              Найдите модель по VIN или FRAME (например, X96A21...)
+              <input
+                type="text"
+                placeholder="Введите VIN или FRAME..."
+                value={vinInput}
+                onChange={(e) => setVinInput(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              Марка
+              <select value={catBrand} onChange={(e) => setCatBrand(e.target.value)}>
+                <option value="ГАЗ">ГАЗ</option>
+              </select>
+            </label>
+            <label className="field-label">
+              Модель
+              <select value={catModel} onChange={(e) => setCatModel(e.target.value)}>
+                {GAZ_CATALOG_MODELS.map((m) => (
+                  <option key={m.model} value={m.model}>
+                    {m.model}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="catalog-result-banner">
+            <div>
+              <strong>{matchedCatalog.model}</strong> · Двигатель: {matchedCatalog.engine} · Префикс VIN:{' '}
+              <span className="mono">{matchedCatalog.vinPrefix}*</span>
+            </div>
+            <span className="badge-pill badge-co-ordered">Демо-каталог ГАЗ</span>
+          </div>
+          <div className="data-table-wrap compact">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Узел / Группа</th>
+                  <th>OEM номер</th>
+                  <th>Наименование детали</th>
+                  <th>Наличие у нас</th>
+                </tr>
+              </thead>
+              <tbody>
+                {matchedCatalog.parts.map((p) => {
+                  const inStock = activeItems.find((w) => w.oem === p.oem);
                   return (
-                    <tr
-                      key={item.id}
-                      className="clickable-row"
-                      onClick={() => {
-                        setIsNewItem(false);
-                        setEditingItem(item);
-                      }}
-                    >
+                    <tr key={p.oem}>
+                      <td>{p.group}</td>
+                      <td className="mono font-medium">{p.oem}</td>
+                      <td>{p.name}</td>
                       <td>
-                        <div className="td-bold">{item.name}</div>
-                        <div className="row-tags">
-                          {item.type === 'consumable' && (
-                            <span className="mini-tag">Расходник</span>
-                          )}
-                          {item.quickAccess && (
-                            <span className="mini-tag tag-blue">Быстрый</span>
-                          )}
-                          {item.marked && (
-                            <span className="mini-tag tag-purple">Маркировка</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="td-mono">{item.oem || '—'}</td>
-                      <td>{item.category}</td>
-                      <td>{item.manufacturer}</td>
-                      <td className="td-muted">{item.warehouse}</td>
-                      <td>{item.unit}</td>
-                      <td className="td-num td-bold">{formatQty(item.stockQty)}</td>
-                      <td className="td-num td-muted">{formatQty(item.minStock)}</td>
-                      <td className="td-num">{formatMoney(item.purchasePrice)}</td>
-                      <td className="td-num td-bold">{formatMoney(item.salePrice)}</td>
-                      <td>
-                        <span className={`stock-badge stock-${st}`}>
-                          {st === 'ok' ? 'ОК' : st === 'low' ? 'Мало' : 'Критично'}
-                        </span>
+                        {inStock ? (
+                          <span className="stock-pill stock-ok">
+                            В наличии: {formatQty(inStock.stockQty)} {inStock.unit}
+                          </span>
+                        ) : (
+                          <span className="muted-cell">Под заказ</span>
+                        )}
                       </td>
                     </tr>
                   );
                 })}
-                {filteredItems.length === 0 && (
-                  <tr>
-                    <td colSpan={11} className="empty-row">
-                      Ничего не найдено по текущим фильтрам
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-
-      {/* SUBTAB: RECEIPTS */}
-      {subTab === 'receipts' && (
-        <div className="split-panel">
-          <form className="panel-card" onSubmit={handleReceiptSubmit} noValidate>
-            <h3>Оприходовать товар на склад</h3>
-            {formError && (
-              <div className="error-banner" role="alert" style={{ marginBottom: 10 }}>
-                {formError}
-              </div>
-            )}
-            <div className="form-grid-2">
-              <label className="form-field">
-                <span>Позиция</span>
-                <select
-                  value={rcptItemId}
-                  onChange={(e) => {
-                    setRcptItemId(e.target.value);
-                    const it = warehouse.find((w) => w.id === e.target.value);
-                    if (it) setRcptPrice(String(it.purchasePrice));
-                  }}
-                >
-                  {warehouse.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} (ост. {formatQty(w.stockQty)} {w.unit})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="form-field">
-                <span>Количество (можно дробное)</span>
-                <input
-                  type="number"
-                  step="any"
-                  min={0.1}
-                  value={rcptQty}
-                  onChange={(e) => setRcptQty(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="form-field">
-                <span>Цена закупки, ₽</span>
-                <input
-                  type="number"
-                  step="any"
-                  min={0}
-                  value={rcptPrice}
-                  onChange={(e) => setRcptPrice(e.target.value)}
-                  placeholder="Текущая закупочная"
-                />
-              </label>
-              <label className="form-field">
-                <span>Поставщик</span>
-                <input
-                  type="text"
-                  value={rcptSupplier}
-                  onChange={(e) => setRcptSupplier(e.target.value)}
-                />
-              </label>
-            </div>
-            <label className="form-field" style={{ marginTop: 10 }}>
-              <span>Комментарий / номер накладной</span>
-              <input
-                type="text"
-                value={rcptComment}
-                onChange={(e) => setRcptComment(e.target.value)}
-                placeholder="Например: Накладная №204"
-              />
-            </label>
-            <div style={{ marginTop: 12 }}>
-              <button type="submit" className="btn-success">
-                Провести поступление
-              </button>
-            </div>
-          </form>
-
-          <div className="card-table-wrap" style={{ marginTop: 16 }}>
-            <table className="crm-table">
-              <thead>
-                <tr>
-                  <th>Дата</th>
-                  <th>Позиция</th>
-                  <th>Кол-во</th>
-                  <th>Цена закупки</th>
-                  <th>Поставщик</th>
-                  <th>Комментарий</th>
-                </tr>
-              </thead>
-              <tbody>
-                {receipts.map((r) => (
-                  <tr key={r.id}>
-                    <td className="td-muted">{r.date}</td>
-                    <td className="td-bold">{r.itemName}</td>
-                    <td className="td-num text-success">+{formatQty(r.qty)}</td>
-                    <td className="td-num">{formatMoney(r.purchasePrice)}</td>
-                    <td>{r.supplier}</td>
-                    <td className="td-muted">{r.comment || '—'}</td>
-                  </tr>
-                ))}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
-      {/* SUBTAB: ADJUSTMENTS */}
-      {subTab === 'adjustments' && (
-        <div className="split-panel">
-          <form className="panel-card" onSubmit={handleAdjustmentSubmit} noValidate>
-            <h3>Инвентаризация / корректировка остатка</h3>
-            {formError && (
-              <div className="error-banner" role="alert" style={{ marginBottom: 10 }}>
-                {formError}
-              </div>
-            )}
-            <div className="form-grid-3">
-              <label className="form-field">
-                <span>Позиция</span>
-                <select
-                  value={adjItemId}
-                  onChange={(e) => {
-                    setAdjItemId(e.target.value);
-                    const it = warehouse.find((w) => w.id === e.target.value);
-                    if (it) setAdjNewQty(String(it.stockQty));
+      {/* TAB 8: КОРЗИНА */}
+      {subTab === 'trash' && (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Наименование</th>
+                <th>OEM</th>
+                <th>Склад</th>
+                <th className="num">Остаток</th>
+                <th className="num">Цена</th>
+                <th className="num">Действия</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trashedItems.map((item) => (
+                <tr key={item.id}>
+                  <td className="font-medium">{item.name}</td>
+                  <td className="mono">{item.oem}</td>
+                  <td>{item.warehouse}</td>
+                  <td className="num mono">
+                    {formatQty(item.stockQty)} {item.unit}
+                  </td>
+                  <td className="num mono">{formatMoney(item.salePrice)}</td>
+                  <td className="num row-actions-cell">
+                    <button
+                      type="button"
+                      className="btn-xs-outline"
+                      onClick={() => onRestoreItem(item.id)}
+                    >
+                      Восстановить
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn-sm danger"
+                      title="Удалить навсегда"
+                      onClick={() => onPermanentDeleteItem(item.id)}
+                    >
+                      ✕
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {trashedItems.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="empty-table-cell">
+                    Корзина пуста
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <div className="table-footer-bar">
+            <span>Удалённых позиций: {trashedItems.length}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Category Modal */}
+      {catModalOpen && (
+        <div className="modal-backdrop" onClick={() => setCatModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Новая категория склада</h2>
+              <button type="button" className="modal-close" onClick={() => setCatModalOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <label className="field-label">
+                Название категории
+                <input
+                  type="text"
+                  value={newCatName}
+                  placeholder="Например: Подвеска и рулевое"
+                  onChange={(e) => setNewCatName(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <div className="modal-footer-btns">
+                <button type="button" className="btn-outline" onClick={() => setCatModalOpen(false)}>
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={!newCatName.trim()}
+                  onClick={() => {
+                    onAddCategory(newCatName.trim());
+                    setNewCatName('');
+                    setCatModalOpen(false);
                   }}
                 >
-                  {warehouse.map((w) => (
+                  Сохранить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Receipt Modal */}
+      {receiptModalOpen && (
+        <div className="modal-backdrop" onClick={() => setReceiptModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Новое поступление на склад</h2>
+              <button type="button" className="modal-close" onClick={() => setReceiptModalOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <label className="field-label">
+                Товар
+                <select value={rcptItemId} onChange={(e) => setRcptItemId(e.target.value)}>
+                  {activeItems.map((w) => (
                     <option key={w.id} value={w.id}>
-                      {w.name} (сейчас {formatQty(w.stockQty)} {w.unit})
+                      {w.name} ({w.oem}) — {w.warehouse}
                     </option>
                   ))}
                 </select>
               </label>
-              <label className="form-field">
-                <span>Фактический остаток</span>
-                <input
-                  type="number"
-                  step="any"
-                  min={0}
-                  value={adjNewQty}
-                  onChange={(e) => setAdjNewQty(e.target.value)}
-                  required
-                />
+              <div className="form-grid-2">
+                <label className="field-label">
+                  Количество
+                  <input type="number" min={1} value={rcptQty} onChange={(e) => setRcptQty(e.target.value)} />
+                </label>
+                <label className="field-label">
+                  Цена закупки (₽)
+                  <input type="number" min={0} value={rcptPrice} placeholder="Текущая" onChange={(e) => setRcptPrice(e.target.value)} />
+                </label>
+              </div>
+              <div className="form-grid-2">
+                <label className="field-label">
+                  № накладной
+                  <input type="text" value={rcptInvNum} placeholder="НК-2026/15" onChange={(e) => setRcptInvNum(e.target.value)} />
+                </label>
+                <label className="field-label">
+                  Дата накладной
+                  <input type="date" value={rcptInvDate} onChange={(e) => setRcptInvDate(e.target.value)} />
+                </label>
+              </div>
+              <label className="field-label">
+                Поставщик
+                <input type="text" value={rcptSupplier} onChange={(e) => setRcptSupplier(e.target.value)} />
               </label>
-              <label className="form-field">
-                <span>Причина</span>
+              <label className="field-label">
+                Комментарий
+                <input type="text" value={rcptComment} onChange={(e) => setRcptComment(e.target.value)} />
+              </label>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <div className="modal-footer-btns">
+                <button type="button" className="btn-outline" onClick={() => setReceiptModalOpen(false)}>
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    onAddReceipt({
+                      itemId: rcptItemId,
+                      qty: Number(rcptQty) || 0,
+                      purchasePrice: Number(rcptPrice) || 0,
+                      supplier: rcptSupplier,
+                      invoiceNumber: rcptInvNum,
+                      invoiceDate: rcptInvDate,
+                      comment: rcptComment,
+                    });
+                    setReceiptModalOpen(false);
+                  }}
+                >
+                  Сохранить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Splus Multi-Line Adjustment (Корректировка № N) Modal */}
+      {adjModalOpen && (
+        <div className="modal-backdrop" onClick={() => setAdjModalOpen(false)}>
+          <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Корректировка № {adjustments.length + 1}</h2>
+              <button type="button" className="modal-close" onClick={() => setAdjModalOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="form-grid-3">
+                <label className="field-label">
+                  Склад
+                  <select value={adjWarehouse} onChange={(e) => setAdjWarehouse(e.target.value)}>
+                    {warehouseNames.map((wn) => (
+                      <option key={wn} value={wn}>
+                        {wn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field-label">
+                  Контрагент / Основание
+                  <input
+                    type="text"
+                    value={adjCounterparty}
+                    onChange={(e) => setAdjCounterparty(e.target.value)}
+                  />
+                </label>
+                <label className="checkbox-inline-field">
+                  <input
+                    type="checkbox"
+                    checked={adjWithVat}
+                    onChange={(e) => setAdjWithVat(e.target.checked)}
+                  />
+                  <span>Учитывать НДС</span>
+                </label>
+              </div>
+
+              <div className="inline-add-row">
+                <select
+                  className="post-select flex-1"
+                  value={adjPickItemId}
+                  onChange={(e) => setAdjPickItemId(e.target.value)}
+                >
+                  {activeItems
+                    .filter((w) => w.warehouse === adjWarehouse)
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({w.oem}) — по учёту: {formatQty(w.stockQty)} {w.unit}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => {
+                    const item = activeItems.find((w) => w.id === adjPickItemId);
+                    if (!item || adjLines.some((l) => l.itemId === item.id)) return;
+                    setAdjLines([
+                      ...adjLines,
+                      { itemId: item.id, factQty: item.stockQty, price: item.purchasePrice, vatPct: 20 },
+                    ]);
+                  }}
+                >
+                  + Добавить товар
+                </button>
+              </div>
+
+              <div className="data-table-wrap compact">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Наименование</th>
+                      <th>ОЕМ</th>
+                      <th className="num">По учету</th>
+                      <th className="num">Факт</th>
+                      <th className="num">Отклонение</th>
+                      <th className="num">Цена</th>
+                      <th className="num">НДС %</th>
+                      <th className="num">НДС</th>
+                      <th className="num">Сумма</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adjLines.map((row) => {
+                      const item = activeItems.find((w) => w.id === row.itemId);
+                      if (!item) return null;
+                      const calc = calcAdjustmentLine(item, row.factQty, row.price, adjWithVat, row.vatPct);
+                      return (
+                        <tr key={row.itemId}>
+                          <td>{calc.name}</td>
+                          <td className="mono">{calc.oem}</td>
+                          <td className="num mono">{formatQty(calc.accountingQty)}</td>
+                          <td className="num">
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              className="cell-num-input"
+                              value={row.factQty}
+                              onChange={(e) =>
+                                setAdjLines(
+                                  adjLines.map((l) =>
+                                    l.itemId === row.itemId
+                                      ? { ...l, factQty: Number(e.target.value) }
+                                      : l
+                                  )
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="num mono">
+                            {calc.deviation > 0 ? '+' : ''}
+                            {formatQty(calc.deviation)}
+                          </td>
+                          <td className="num">
+                            <input
+                              type="number"
+                              min={0}
+                              className="cell-num-input"
+                              value={row.price}
+                              onChange={(e) =>
+                                setAdjLines(
+                                  adjLines.map((l) =>
+                                    l.itemId === row.itemId
+                                      ? { ...l, price: Number(e.target.value) }
+                                      : l
+                                  )
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="num mono">{calc.vatPct}%</td>
+                          <td className="num mono">{formatMoney(calc.vatAmount)}</td>
+                          <td className="num mono font-medium">{formatMoney(calc.total)}</td>
+                          <td className="num">
+                            <button
+                              type="button"
+                              className="icon-btn-sm danger"
+                              onClick={() =>
+                                setAdjLines(adjLines.filter((l) => l.itemId !== row.itemId))
+                              }
+                            >
+                              ✕
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <label className="field-label">
+                Комментарий
                 <input
                   type="text"
                   value={adjReason}
@@ -458,170 +1254,256 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                 />
               </label>
             </div>
-            <div style={{ marginTop: 12 }}>
-              <button type="submit" className="btn-primary">
-                Применить корректировку
-              </button>
+            <div className="modal-footer">
+              <span className="muted-cell">Остатки на складе обновятся по столбцу «Факт»</span>
+              <div className="modal-footer-btns">
+                <button type="button" className="btn-outline" onClick={() => setAdjModalOpen(false)}>
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={adjLines.length === 0}
+                  onClick={() => {
+                    onAddMultiAdjustment({
+                      warehouseName: adjWarehouse,
+                      withVat: adjWithVat,
+                      counterparty: adjCounterparty,
+                      reason: adjReason,
+                      lines: adjLines,
+                    });
+                    setAdjModalOpen(false);
+                  }}
+                >
+                  Сохранить и применить
+                </button>
+              </div>
             </div>
-          </form>
-
-          <div className="card-table-wrap" style={{ marginTop: 16 }}>
-            <table className="crm-table">
-              <thead>
-                <tr>
-                  <th>Дата</th>
-                  <th>Позиция</th>
-                  <th>Было</th>
-                  <th>Стало</th>
-                  <th>Разница</th>
-                  <th>Причина</th>
-                </tr>
-              </thead>
-              <tbody>
-                {adjustments.map((a) => (
-                  <tr key={a.id}>
-                    <td className="td-muted">{a.date}</td>
-                    <td className="td-bold">{a.itemName}</td>
-                    <td className="td-num">{formatQty(a.prevQty)}</td>
-                    <td className="td-num td-bold">{formatQty(a.newQty)}</td>
-                    <td className={`td-num ${a.delta >= 0 ? 'text-success' : 'text-danger'}`}>
-                      {a.delta >= 0 ? '+' : ''}
-                      {formatQty(a.delta)}
-                    </td>
-                    <td className="td-muted">{a.reason}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         </div>
       )}
 
-      {/* SUBTAB: SUPPLIER ORDERS */}
-      {subTab === 'supplier_orders' && (
-        <div className="split-panel">
-          <div className="panel-card">
-            <h3>Дефицит по расчёту «Требуется заказать»</h3>
-            <p className="td-muted" style={{ marginTop: 4, marginBottom: 12 }}>
-              Формула: max(0, Мин. остаток + Заявки − Наличие). Нажмите «Заказать», чтобы сформировать заявку поставщику.
-            </p>
-            <div className="table-scroll">
-              <table className="crm-table compact-table">
-                <thead>
-                  <tr>
-                    <th>Наименование</th>
-                    <th>Наличие</th>
-                    <th>Заявки</th>
-                    <th>Мин. ост.</th>
-                    <th>К заказу</th>
-                    <th>Оценка</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deficitRows.map((row) => {
-                    const wh = warehouse.find((w) => w.id === row.itemId);
-                    return (
-                      <tr key={row.itemId}>
-                        <td className="td-bold">{row.name}</td>
-                        <td className="td-num">{formatQty(row.stockQty)}</td>
-                        <td className="td-num">{formatQty(row.demandQty)}</td>
-                        <td className="td-num">{formatQty(row.minStock)}</td>
-                        <td className="td-num td-bold text-danger">
-                          {formatQty(row.toOrderQty)} {row.unit}
-                        </td>
-                        <td className="td-num">{formatMoney(row.estimatedCost)}</td>
-                        <td>
-                          {wh && (
-                            <button
-                              type="button"
-                              className="btn-outline btn-sm"
-                              onClick={() =>
-                                onCreateSupplierOrder(wh, row.toOrderQty, 'Основной поставщик')
-                              }
-                            >
-                              Заказать
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+      {/* Transfer Modal */}
+      {trModalOpen && (
+        <div className="modal-backdrop" onClick={() => setTrModalOpen(false)}>
+          <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Новое перемещение между складами</h2>
+              <button type="button" className="modal-close" onClick={() => setTrModalOpen(false)}>
+                ✕
+              </button>
             </div>
-          </div>
-
-          <div className="panel-card" style={{ marginTop: 16 }}>
-            <h3>Активные заказы поставщикам ({supplierOrders.length})</h3>
-            {supplierOrders.length === 0 ? (
-              <p className="td-muted" style={{ marginTop: 8 }}>
-                Пока нет оформленных заказов. Нажмите «Заказать» на любой дефицитной позиции выше.
-              </p>
-            ) : (
-              <div className="table-scroll" style={{ marginTop: 10 }}>
-                <table className="crm-table compact-table">
+            <div className="modal-body">
+              <div className="form-grid-2">
+                <label className="field-label">
+                  Склад источник
+                  <select value={trFrom} onChange={(e) => setTrFrom(e.target.value)}>
+                    {warehouseNames.map((wn) => (
+                      <option key={wn} value={wn}>
+                        {wn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field-label">
+                  Склад получатель
+                  <select value={trTo} onChange={(e) => setTrTo(e.target.value)}>
+                    {warehouseNames.map((wn) => (
+                      <option key={wn} value={wn}>
+                        {wn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="inline-add-row">
+                <select
+                  className="post-select flex-1"
+                  value={trPickItemId}
+                  onChange={(e) => setTrPickItemId(e.target.value)}
+                >
+                  {activeItems
+                    .filter((w) => w.warehouse === trFrom && w.stockQty > 0)
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} ({w.oem}) — доступно {formatQty(w.stockQty)} {w.unit}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  onClick={() => {
+                    if (!trPickItemId || trLines.some((l) => l.itemId === trPickItemId)) return;
+                    setTrLines([...trLines, { itemId: trPickItemId, qty: 1 }]);
+                  }}
+                >
+                  + Добавить товар
+                </button>
+              </div>
+              <div className="data-table-wrap compact">
+                <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Дата</th>
-                      <th>Позиция</th>
-                      <th>Кол-во</th>
-                      <th>Сумма закупки</th>
-                      <th>Статус</th>
-                      <th></th>
+                      <th>Наименование</th>
+                      <th>OEM</th>
+                      <th className="num">Кол-во к перемещению</th>
+                      <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {supplierOrders.map((so) => (
-                      <tr key={so.id}>
-                        <td className="td-muted">{so.date}</td>
-                        <td className="td-bold">{so.itemName}</td>
-                        <td className="td-num">
-                          {formatQty(so.qty)} {so.unit}
-                        </td>
-                        <td className="td-num">{formatMoney(so.qty * so.purchasePrice)}</td>
-                        <td>
-                          <span
-                            className={`stock-badge ${so.status === 'received' ? 'stock-ok' : 'stock-low'}`}
-                          >
-                            {so.status === 'received' ? 'Принят на склад' : 'Заказано'}
-                          </span>
-                        </td>
-                        <td>
-                          {so.status === 'ordered' && (
+                    {trLines.map((row) => {
+                      const item = activeItems.find((w) => w.id === row.itemId);
+                      if (!item) return null;
+                      return (
+                        <tr key={row.itemId}>
+                          <td>{item.name}</td>
+                          <td className="mono">{item.oem}</td>
+                          <td className="num">
+                            <input
+                              type="number"
+                              min={0.1}
+                              max={item.stockQty}
+                              step="any"
+                              className="cell-num-input"
+                              value={row.qty}
+                              onChange={(e) =>
+                                setTrLines(
+                                  trLines.map((l) =>
+                                    l.itemId === row.itemId
+                                      ? { ...l, qty: Number(e.target.value) }
+                                      : l
+                                  )
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="num">
                             <button
                               type="button"
-                              className="btn-success btn-sm"
-                              onClick={() => onReceiveSupplierOrder(so.id)}
+                              className="icon-btn-sm danger"
+                              onClick={() =>
+                                setTrLines(trLines.filter((l) => l.itemId !== row.itemId))
+                              }
                             >
-                              Принять на склад
+                              ✕
                             </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
-            )}
+              <label className="field-label">
+                Комментарий
+                <input
+                  type="text"
+                  value={trComment}
+                  placeholder="Например: на пост №1 для ремонта ДВС"
+                  onChange={(e) => setTrComment(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <div className="modal-footer-btns">
+                <button type="button" className="btn-outline" onClick={() => setTrModalOpen(false)}>
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={trLines.length === 0 || trFrom === trTo}
+                  onClick={() => {
+                    onAddTransfer({
+                      fromWarehouse: trFrom,
+                      toWarehouse: trTo,
+                      lines: trLines,
+                      comment: trComment,
+                    });
+                    setTrModalOpen(false);
+                  }}
+                >
+                  Переместить
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      <WarehouseItemModal
-        open={Boolean(editingItem)}
-        item={editingItem}
-        isNew={isNewItem}
-        onClose={() => setEditingItem(null)}
-        onSave={(saved) => {
-          onSaveItem(saved, isNewItem);
-          setEditingItem(null);
-        }}
-        onDelete={(id) => {
-          onDeleteItem(id);
-          setEditingItem(null);
-        }}
-      />
+      {/* Supplier Order Modal */}
+      {soModalOpen && (
+        <div className="modal-backdrop" onClick={() => setSoModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Новый заказ поставщику</h2>
+              <button type="button" className="modal-close" onClick={() => setSoModalOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <label className="field-label">
+                Товар
+                <select value={soItemId} onChange={(e) => setSoItemId(e.target.value)}>
+                  {activeItems.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.oem})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="form-grid-2">
+                <label className="field-label">
+                  Количество
+                  <input type="number" min={1} value={soQty} onChange={(e) => setSoQty(e.target.value)} />
+                </label>
+                <label className="field-label">
+                  Поставщик
+                  <input type="text" value={soSupplier} onChange={(e) => setSoSupplier(e.target.value)} />
+                </label>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <div className="modal-footer-btns">
+                <button type="button" className="btn-outline" onClick={() => setSoModalOpen(false)}>
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    const item = activeItems.find((w) => w.id === soItemId);
+                    if (item) onCreateSupplierOrder(item, Number(soQty) || 1, soSupplier);
+                    setSoModalOpen(false);
+                  }}
+                >
+                  Сохранить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingItem && (
+        <WarehouseItemModal
+          open={Boolean(editingItem)}
+          item={editingItem}
+          isNew={isNewItem}
+          onClose={() => setEditingItem(null)}
+          onSave={(saved) => {
+            onSaveItem(saved, isNewItem);
+            setEditingItem(null);
+          }}
+          onDelete={(id) => {
+            onDeleteItem(id);
+            setEditingItem(null);
+          }}
+        />
+      )}
     </div>
   );
 };

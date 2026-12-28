@@ -4,7 +4,15 @@ import {
   CalendarView,
   ClientRecord,
   CrmState,
+  CrmTask,
+  CustomerOrder,
   END_HOUR,
+  SalaryAccrual,
+  SalaryPayout,
+  Sale,
+  StaffMember,
+  TaskBoardSettings,
+  TimesheetCode,
   NavTab,
   CrmSettings,
   START_HOUR,
@@ -26,11 +34,14 @@ import {
 } from './types';
 import { buildDemoState } from './demoData';
 import {
-  applyStockAdjustment,
+  applyMultiLineAdjustment,
   applyStockReceipt,
+  applyStockTransfer,
   applyWorkOrderStockDelta,
   revertWorkOrderStock,
 } from './logic/inventory';
+import { applySaleStockDelta, nextSaleNumber } from './logic/sales';
+import { mirrorTasksIntoOrders, replaceOrderTasks } from './logic/tasks';
 import { mergeServices } from './logic/linking';
 import { duplicateWorkOrder } from './logic/orders';
 import { loadStateFromStorage, saveStateToStorage } from './logic/storage';
@@ -40,6 +51,8 @@ import {
   MenuIcon,
   OrdersIcon,
   ReportsIcon,
+  SalesIcon,
+  TasksIcon,
   SearchIcon,
   ServicesIcon,
   StaffIcon,
@@ -51,7 +64,10 @@ import { WorkOrderModal } from './components/WorkOrderModal';
 import { WarehouseTab } from './components/WarehouseTab';
 import { ServicesTab } from './components/ServicesTab';
 import { ReportsTab } from './components/ReportsTab';
-import { ClientsTab, StaffTab } from './components/OrdersClientsStaffTabs';
+import { SalesTab } from './components/SalesTab';
+import { ContractorsTab } from './components/ContractorsTab';
+import { StaffTab } from './components/StaffTab';
+import { TasksTab } from './components/TasksTab';
 import { OrdersTab } from './components/OrdersTab';
 import { OrderSettingsModal } from './components/OrderSettingsModal';
 import { BackupModal } from './components/BackupModal';
@@ -63,11 +79,13 @@ const WEEKDAYS_SHORT = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС'];
 const NAV_ITEMS: { id: NavTab; label: string; icon: React.FC<{ active?: boolean }> }[] = [
   { id: 'calendar', label: 'Календарь', icon: CalendarIcon },
   { id: 'orders', label: 'Заказ-наряды', icon: OrdersIcon },
+  { id: 'sales', label: 'Продажи', icon: SalesIcon },
   { id: 'warehouse', label: 'Склад', icon: WarehouseIcon },
   { id: 'services', label: 'Услуги', icon: ServicesIcon },
-  { id: 'clients', label: 'Клиенты', icon: ClientsIcon },
+  { id: 'clients', label: 'Контрагенты', icon: ClientsIcon },
   { id: 'staff', label: 'Сотрудники', icon: StaffIcon },
-  { id: 'reports', label: 'Отчёты', icon: ReportsIcon },
+  { id: 'tasks', label: 'Задачник', icon: TasksIcon },
+  { id: 'reports', label: 'Отчеты', icon: ReportsIcon },
 ];
 
 function getMonthGrid(anchorISO: string): { date: string; inMonth: boolean; dayNum: number }[] {
@@ -389,10 +407,12 @@ export const App: React.FC = () => {
         showToast(`Наряд №${savedOrder.number} сохранён`);
       }
 
+      const nextTasks = replaceOrderTasks(prev.tasks, savedOrder, savedOrder.tasks ?? []);
       return {
         ...prev,
         warehouse: deltaRes.warehouse,
-        workOrders: nextWorkOrders,
+        workOrders: mirrorTasksIntoOrders(nextWorkOrders, nextTasks),
+        tasks: nextTasks,
         bookings: nextBookings,
       };
     });
@@ -538,9 +558,25 @@ export const App: React.FC = () => {
   const handleDeleteWarehouseItem = (itemId: string) => {
     setCrm((prev) => ({
       ...prev,
+      warehouse: prev.warehouse.map((w) => (w.id === itemId ? { ...w, deleted: true } : w)),
+    }));
+    showToast('Товар перемещён в корзину склада');
+  };
+
+  const handleRestoreWarehouseItem = (itemId: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      warehouse: prev.warehouse.map((w) => (w.id === itemId ? { ...w, deleted: false } : w)),
+    }));
+    showToast('Товар восстановлен из корзины');
+  };
+
+  const handlePermanentDeleteWarehouseItem = (itemId: string) => {
+    setCrm((prev) => ({
+      ...prev,
       warehouse: prev.warehouse.filter((w) => w.id !== itemId),
     }));
-    showToast('Позиция удалена со склада');
+    showToast('Товар удалён навсегда');
   };
 
   const handleAddReceipt = (input: {
@@ -548,23 +584,251 @@ export const App: React.FC = () => {
     qty: number;
     purchasePrice: number;
     supplier: string;
+    invoiceNumber: string;
+    invoiceDate: string;
     comment: string;
   }) => {
     setCrm((prev) => {
       const res = applyStockReceipt(prev.warehouse, prev.receipts, input);
       if (!res.receipt) return prev;
-      showToast(`Оприходовано +${res.receipt.qty} («${res.receipt.itemName}»)`);
-      return { ...prev, warehouse: res.warehouse, receipts: res.receipts };
+      const enriched = {
+        ...res.receipt,
+        number: String(prev.receipts.length + 1),
+        invoiceNumber: input.invoiceNumber,
+        invoiceDate: input.invoiceDate,
+        createdBy: 'Администратор',
+      };
+      showToast('Оприходовано +' + enriched.qty + ' («' + enriched.itemName + '»)');
+      return {
+        ...prev,
+        warehouse: res.warehouse,
+        receipts: [enriched, ...prev.receipts],
+      };
     });
   };
 
-  const handleAddAdjustment = (input: { itemId: string; newQty: number; reason: string }) => {
+  const handleAddMultiAdjustment = (input: {
+    warehouseName: string;
+    withVat: boolean;
+    counterparty: string;
+    reason: string;
+    lines: { itemId: string; factQty: number; price: number; vatPct: number }[];
+  }) => {
     setCrm((prev) => {
-      const res = applyStockAdjustment(prev.warehouse, prev.adjustments, input);
+      const res = applyMultiLineAdjustment(prev.warehouse, prev.adjustments, input);
       if (!res.adjustment) return prev;
-      showToast(`Остаток «${res.adjustment.itemName}» скорректирован до ${res.adjustment.newQty}`);
+      showToast('Корректировка №' + (res.adjustment.number ?? '') + ' применена к остаткам');
       return { ...prev, warehouse: res.warehouse, adjustments: res.adjustments };
     });
+  };
+
+  const handleAddTransfer = (input: {
+    fromWarehouse: string;
+    toWarehouse: string;
+    lines: { itemId: string; qty: number }[];
+    comment: string;
+  }) => {
+    setCrm((prev) => {
+      const res = applyStockTransfer(prev.warehouse, prev.transfers ?? [], input);
+      if (!res.transfer) return prev;
+      showToast('Перемещение №' + res.transfer.number + ' выполнено (' + input.fromWarehouse + ' → ' + input.toWarehouse + ')');
+      return { ...prev, warehouse: res.warehouse, transfers: res.transfers };
+    });
+  };
+
+  // Sales & Customer Orders handlers
+  const handleSaveSale = (sale: Sale, isNew: boolean) => {
+    setCrm((prev) => {
+      const existing = prev.sales.find((s) => s.id === sale.id);
+      const stockRes = applySaleStockDelta(prev.warehouse, existing?.deductedItems ?? {}, sale);
+      const saved: Sale = { ...sale, deductedItems: stockRes.deductedItems };
+      return {
+        ...prev,
+        warehouse: stockRes.warehouse,
+        sales: isNew
+          ? [saved, ...prev.sales]
+          : prev.sales.map((s) => (s.id === saved.id ? saved : s)),
+      };
+    });
+    showToast(isNew ? 'Создана отгрузка ' + sale.number : 'Отгрузка ' + sale.number + ' обновлена');
+  };
+
+  const handleDeleteSale = (saleId: string) => {
+    setCrm((prev) => {
+      const existing = prev.sales.find((s) => s.id === saleId);
+      if (!existing) return prev;
+      const stockRes = applySaleStockDelta(prev.warehouse, existing.deductedItems ?? {}, null);
+      return {
+        ...prev,
+        warehouse: stockRes.warehouse,
+        sales: prev.sales.filter((s) => s.id !== saleId),
+      };
+    });
+    showToast('Отгрузка удалена, списанный остаток возвращён');
+  };
+
+  const handleSaveCustomerOrder = (order: CustomerOrder, isNew: boolean) => {
+    setCrm((prev) => ({
+      ...prev,
+      customerOrders: isNew
+        ? [order, ...(prev.customerOrders ?? [])]
+        : (prev.customerOrders ?? []).map((o) => (o.id === order.id ? order : o)),
+    }));
+    showToast(isNew ? 'Создан заказ клиента ' + order.number : 'Заказ ' + order.number + ' обновлён');
+  };
+
+  const handleDeleteCustomerOrder = (orderId: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      customerOrders: (prev.customerOrders ?? []).filter((o) => o.id !== orderId),
+    }));
+    showToast('Заказ клиента удалён');
+  };
+
+  const handleConvertOrderToSale = (order: CustomerOrder) => {
+    setCrm((prev) => {
+      const newSale: Sale = {
+        id: makeId('sale'),
+        number: nextSaleNumber(prev.sales),
+        date: new Date().toISOString().slice(0, 16),
+        status: 'shipped',
+        kind: 'retail',
+        clientId: order.clientId,
+        clientName: order.clientName,
+        lines: order.lines.map((l) => ({ ...l, id: makeId('sl') })),
+        discountPct: order.discountPct,
+        comment: 'По заказу клиента ' + order.number + (order.comment ? ' · ' + order.comment : ''),
+        deductedItems: {},
+      };
+      const stockRes = applySaleStockDelta(prev.warehouse, {}, newSale);
+      const savedSale: Sale = { ...newSale, deductedItems: stockRes.deductedItems };
+      return {
+        ...prev,
+        warehouse: stockRes.warehouse,
+        sales: [savedSale, ...prev.sales],
+        customerOrders: (prev.customerOrders ?? []).map((o) =>
+          o.id === order.id ? { ...o, status: 'shipped', linkedSaleId: savedSale.id } : o
+        ),
+      };
+    });
+    showToast('Создана отгрузка по заказу ' + order.number + ', остатки списаны со склада');
+  };
+
+  // Contractor handlers
+  const handleSaveClient = (client: ClientRecord, isNew: boolean) => {
+    setCrm((prev) => ({
+      ...prev,
+      clients: isNew
+        ? [client, ...prev.clients]
+        : prev.clients.map((c) => (c.id === client.id ? client : c)),
+    }));
+    showToast(isNew ? 'Контрагент «' + client.name + '» добавлен' : 'Контрагент «' + client.name + '» обновлён');
+  };
+
+  const handleDeleteClient = (clientId: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      clients: prev.clients.filter((c) => c.id !== clientId),
+    }));
+    showToast('Контрагент удалён');
+  };
+
+  // Staff handlers
+  const handleSaveStaff = (member: StaffMember, isNew: boolean) => {
+    setCrm((prev) => ({
+      ...prev,
+      staff: isNew
+        ? [member, ...prev.staff]
+        : prev.staff.map((s) => (s.id === member.id ? member : s)),
+    }));
+    showToast(isNew ? 'Сотрудник «' + member.name + '» добавлен' : 'Карточка сотрудника обновлена');
+  };
+
+  const handleDeleteStaff = (staffId: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      staff: prev.staff.map((s) => (s.id === staffId ? { ...s, deleted: true } : s)),
+    }));
+    showToast('Сотрудник перенесён в архив удалённых');
+  };
+
+  const handleRestoreStaff = (staffId: string) => {
+    setCrm((prev) => ({
+      ...prev,
+      staff: prev.staff.map((s) => (s.id === staffId ? { ...s, deleted: false } : s)),
+    }));
+    showToast('Сотрудник восстановлен');
+  };
+
+  const handleAddAccrual = (accrual: SalaryAccrual) => {
+    setCrm((prev) => ({
+      ...prev,
+      salaryAccruals: [accrual, ...(prev.salaryAccruals ?? [])],
+    }));
+    showToast('Начисление добавлено');
+  };
+
+  const handleAddPayout = (payout: SalaryPayout) => {
+    setCrm((prev) => ({
+      ...prev,
+      salaryPayouts: [payout, ...(prev.salaryPayouts ?? [])],
+    }));
+    showToast('Запись добавлена в реестр выплат');
+  };
+
+  const handleUpdateTimesheetCell = (
+    staffId: string,
+    month: string,
+    day: number,
+    code: TimesheetCode
+  ) => {
+    setCrm((prev) => {
+      const list = prev.timesheets ?? [];
+      const idx = list.findIndex((t) => t.staffId === staffId && t.month === month);
+      if (idx >= 0) {
+        return {
+          ...prev,
+          timesheets: list.map((t, i) =>
+            i === idx ? { ...t, days: { ...t.days, [day]: code } } : t
+          ),
+        };
+      }
+      return {
+        ...prev,
+        timesheets: [...list, { staffId, month, days: { [day]: code } }],
+      };
+    });
+  };
+
+  // Tasks handlers (bidirectionally synced with WorkOrders)
+  const handleSaveTask = (task: CrmTask, isNew: boolean) => {
+    setCrm((prev) => {
+      const nextTasks = isNew
+        ? [task, ...prev.tasks]
+        : prev.tasks.map((t) => (t.id === task.id ? task : t));
+      return {
+        ...prev,
+        tasks: nextTasks,
+        workOrders: mirrorTasksIntoOrders(prev.workOrders, nextTasks),
+      };
+    });
+    showToast(isNew ? 'Задача добавлена' : 'Задача обновлена');
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    setCrm((prev) => {
+      const nextTasks = prev.tasks.filter((t) => t.id !== taskId);
+      return {
+        ...prev,
+        tasks: nextTasks,
+        workOrders: mirrorTasksIntoOrders(prev.workOrders, nextTasks),
+      };
+    });
+    showToast('Задача удалена');
+  };
+
+  const handleUpdateTaskSettings = (next: TaskBoardSettings) => {
+    setCrm((prev) => ({ ...prev, taskSettings: next }));
   };
 
   const handleCreateSupplierOrder = (item: WarehouseItem, qty: number, supplier: string) => {
@@ -836,17 +1100,43 @@ export const App: React.FC = () => {
             />
           )}
 
+          {activeTab === 'sales' && (
+            <SalesTab
+              sales={crm.sales}
+              customerOrders={crm.customerOrders ?? []}
+              clients={crm.clients}
+              warehouse={crm.warehouse}
+              settings={crm.settings}
+              onSaveSale={handleSaveSale}
+              onDeleteSale={handleDeleteSale}
+              onSaveCustomerOrder={handleSaveCustomerOrder}
+              onDeleteCustomerOrder={handleDeleteCustomerOrder}
+              onConvertOrderToSale={handleConvertOrderToSale}
+            />
+          )}
+
           {activeTab === 'warehouse' && (
             <WarehouseTab
               warehouse={crm.warehouse}
               workOrders={crm.workOrders}
               receipts={crm.receipts}
               adjustments={crm.adjustments}
+              transfers={crm.transfers ?? []}
               supplierOrders={crm.supplierOrders}
+              categories={crm.warehouseCategories ?? []}
+              onAddCategory={(name) =>
+                setCrm((prev) => ({
+                  ...prev,
+                  warehouseCategories: Array.from(new Set([...(prev.warehouseCategories ?? []), name])),
+                }))
+              }
               onSaveItem={handleSaveWarehouseItem}
               onDeleteItem={handleDeleteWarehouseItem}
+              onRestoreItem={handleRestoreWarehouseItem}
+              onPermanentDeleteItem={handlePermanentDeleteWarehouseItem}
               onAddReceipt={handleAddReceipt}
-              onAddAdjustment={handleAddAdjustment}
+              onAddMultiAdjustment={handleAddMultiAdjustment}
+              onAddTransfer={handleAddTransfer}
               onCreateSupplierOrder={handleCreateSupplierOrder}
               onReceiveSupplierOrder={handleReceiveSupplierOrder}
             />
@@ -856,6 +1146,14 @@ export const App: React.FC = () => {
             <ServicesTab
               services={crm.services}
               warehouse={crm.warehouse}
+              categories={crm.serviceCategories ?? []}
+              complexities={crm.settings.complexities}
+              onAddCategory={(name) =>
+                setCrm((prev) => ({
+                  ...prev,
+                  serviceCategories: Array.from(new Set([...(prev.serviceCategories ?? []), name])),
+                }))
+              }
               onSaveService={handleSaveService}
               onDeleteService={handleDeleteService}
               onMergeServices={handleMergeServices}
@@ -863,10 +1161,20 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'clients' && (
-            <ClientsTab
+            <ContractorsTab
               clients={crm.clients}
               workOrders={crm.workOrders}
-              onAddClient={handleAddClient}
+              sales={crm.sales}
+              discountCards={crm.settings.discountCards}
+              categories={crm.contractorCategories ?? []}
+              onAddCategory={(name) =>
+                setCrm((prev) => ({
+                  ...prev,
+                  contractorCategories: Array.from(new Set([...(prev.contractorCategories ?? []), name])),
+                }))
+              }
+              onSaveClient={handleSaveClient}
+              onDeleteClient={handleDeleteClient}
               onCreateWorkOrderForClient={(c, v) =>
                 openNewWorkOrder({
                   clientId: c.id,
@@ -883,13 +1191,58 @@ export const App: React.FC = () => {
           )}
 
           {activeTab === 'staff' && (
-            <StaffTab staff={crm.staff} workOrders={crm.workOrders} />
+            <StaffTab
+              staff={crm.staff}
+              workOrders={crm.workOrders}
+              salaryAccruals={crm.salaryAccruals ?? []}
+              salaryPayouts={crm.salaryPayouts ?? []}
+              timesheets={crm.timesheets ?? []}
+              onSaveStaff={handleSaveStaff}
+              onDeleteStaff={handleDeleteStaff}
+              onRestoreStaff={handleRestoreStaff}
+              onAddAccrual={handleAddAccrual}
+              onAddPayout={handleAddPayout}
+              onUpdateTimesheetCell={handleUpdateTimesheetCell}
+            />
+          )}
+
+          {activeTab === 'tasks' && (
+            <TasksTab
+              tasks={crm.tasks}
+              staff={crm.staff}
+              workOrders={crm.workOrders}
+              clients={crm.clients}
+              taskSettings={
+                crm.taskSettings ?? {
+                  types: ['Согласование', 'Заказ запчастей', 'Звонок клиенту', 'Контроль качества', 'Общая'],
+                  templates: [],
+                  messages: [],
+                }
+              }
+              onSaveTask={handleSaveTask}
+              onDeleteTask={handleDeleteTask}
+              onUpdateTaskSettings={handleUpdateTaskSettings}
+              onOpenWorkOrder={(wo) => {
+                setEditingWorkOrder(wo);
+                setWoModalOpen(true);
+              }}
+            />
           )}
 
           {activeTab === 'reports' && (
             <ReportsTab
               warehouse={crm.warehouse}
               workOrders={crm.workOrders}
+              sales={crm.sales}
+              clients={crm.clients}
+              staff={crm.staff}
+              tasks={crm.tasks}
+              receipts={crm.receipts}
+              adjustments={crm.adjustments}
+              transfers={crm.transfers ?? []}
+              salaryAccruals={crm.salaryAccruals ?? []}
+              timesheets={crm.timesheets ?? []}
+              settings={crm.settings}
               onOpenWorkOrder={(wo) => {
                 setEditingWorkOrder(wo);
                 setWoModalOpen(true);

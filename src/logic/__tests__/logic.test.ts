@@ -331,12 +331,12 @@ describe('storage backup & validation', () => {
 
 
 describe('Splus orders logic (14 statuses, filters, discounts, CSV, duplication, migration)', () => {
-  it('defines all 14 exact Splus statuses and 22 configurable list columns (8 default on)', () => {
+  it('defines all 14 exact Splus statuses and 21 configurable list columns (7 default on, без «Оплачено»)', () => {
     expect(STATUSES).toHaveLength(14);
     expect(STATUSES[0].label).toBe('В работе (запчасти в "заявке")');
     expect(STATUSES[13].label).toBe('ГАРАНТИЯ!');
-    expect(ORDER_COLUMNS).toHaveLength(22);
-    expect(ORDER_COLUMNS.filter((c) => c.defaultVisible)).toHaveLength(8);
+    expect(ORDER_COLUMNS).toHaveLength(21);
+    expect(ORDER_COLUMNS.filter((c) => c.defaultVisible)).toHaveLength(7);
   });
 
   it('filters work orders by search, status, responsible, and date range', () => {
@@ -459,7 +459,7 @@ describe('Splus orders logic (14 statuses, filters, discounts, CSV, duplication,
     expect(errs).toEqual(['ФИО контрагента', 'Гос. номер']);
   });
 
-  it('migrates legacy v2 backups cleanly to v3', () => {
+  it('migrates legacy v2 backups cleanly to v4', () => {
     const state = buildDemoState();
     const legacyJson = JSON.stringify({
       schemaVersion: 2,
@@ -476,7 +476,7 @@ describe('Splus orders logic (14 statuses, filters, discounts, CSV, duplication,
     const res = parseAndValidateBackupJson(legacyJson);
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.state.schemaVersion).toBe(3);
+      expect(res.state.schemaVersion).toBe(4);
       expect(res.state.bookings[0].status).toBe('preliminary');
       expect(res.state.workOrders[0].status).toBe('completed_paid');
       expect(res.state.settings.statuses).toHaveLength(14);

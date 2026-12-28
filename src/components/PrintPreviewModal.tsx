@@ -209,10 +209,8 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
                 <div><span>Услуги:</span> <strong>{formatMoneyExact(totals.servicesTotal)}</strong></div>
                 <div><span>Товары и запчасти:</span> <strong>{formatMoneyExact(totals.productsTotal)}</strong></div>
                 <div className="print-totals-grand">
-                  <span>Итого к оплате:</span> <strong>{formatMoneyExact(totals.grandTotal)}</strong>
+                  <span>Итого:</span> <strong>{formatMoneyExact(totals.grandTotal)}</strong>
                 </div>
-                <div><span>Оплачено:</span> <strong>{formatMoneyExact(totals.paidAmount)}</strong></div>
-                <div><span>Остаток к оплате:</span> <strong>{formatMoneyExact(Math.max(0, totals.balanceDue))}</strong></div>
               </div>
 
               {(order.recommendationsText || order.recommendations.length > 0) && (

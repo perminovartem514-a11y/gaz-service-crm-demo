@@ -7,7 +7,15 @@ import {
   StaffMember,
   StockAdjustment,
   StockReceipt,
+  CrmTask,
+  CustomerOrder,
+  SalaryAccrual,
+  SalaryPayout,
+  Sale,
+  StockTransfer,
   SupplierOrder,
+  TaskBoardSettings,
+  TimesheetRecord,
   WarehouseItem,
   WorkOrder,
   addDays,
@@ -2011,12 +2019,464 @@ export function buildDemoState(): CrmState {
     },
   ];
 
-  const supplierOrders: SupplierOrder[] = [];
+  // Enrich warehouse with a 2nd warehouse SKU and 1 soft-deleted item for Корзина demo
+  warehouse.push(
+    {
+      id: 'wh-motor-sealant',
+      name: 'Герметик-прокладка высокотемпературный 85 г',
+      oem: 'DEMO-SLN-320',
+      category: 'Расходники',
+      manufacturer: 'DemoChem',
+      warehouse: 'Склад моторного цеха',
+      unit: 'шт',
+      type: 'consumable',
+      barcode: '4600000000091',
+      taxSystem: 'УСН',
+      minStock: 4,
+      stockQty: 9,
+      purchasePrice: 410,
+      salePrice: 690,
+      quickAccess: true,
+      marked: false,
+    },
+    {
+      id: 'wh-archived-lamp',
+      name: 'Лампа H7 12V (старая партия)',
+      oem: 'DEMO-LMP-H7',
+      category: 'Электрика',
+      manufacturer: 'DemoLight',
+      warehouse: 'Основной склад',
+      unit: 'шт',
+      type: 'product',
+      barcode: '4600000000099',
+      taxSystem: 'УСН',
+      minStock: 0,
+      stockQty: 2,
+      purchasePrice: 180,
+      salePrice: 350,
+      quickAccess: false,
+      marked: false,
+      deleted: true,
+    }
+  );
+
+  // Enrich services with codes and complexity
+  services.forEach((s, idx) => {
+    s.code = s.code ?? `SRV-${String(idx + 1).padStart(3, '0')}`;
+    s.complexity = s.complexity ?? (s.normHours >= 3 ? 'Высокая' : s.normHours >= 1.5 ? 'Средняя' : 'Базовая');
+  });
+
+  // Enrich clients with Splus Физ.лицо / Юр.лицо, categories, requisites, contracts, appeals
+  clients.forEach((c, idx) => {
+    const isCompany = /^(ООО|ИП|ТК|АО)/i.test(c.name) || c.name.includes('«');
+    c.kind = c.kind ?? (isCompany ? 'company' : 'person');
+    c.category = c.category ?? (isCompany ? 'Корпоративные клиенты' : 'Клиенты');
+    c.email = c.email ?? `demo${idx + 1}@gaz-service-demo.ru`;
+    c.contactPerson = c.contactPerson ?? (isCompany ? 'Менеджер автопарка' : c.name);
+    if (isCompany) {
+      c.inn = c.inn ?? `5260000${String(101 + idx)}`;
+      c.kpp = c.kpp ?? '526001001';
+      c.ogrn = c.ogrn ?? `1155260000${String(101 + idx)}`;
+      c.bank = c.bank ?? 'Волго-Вятский банк ПАО Сбербанк';
+      c.bik = c.bik ?? '042202603';
+      c.checkingAccount = c.checkingAccount ?? `40702810942000000${String(101 + idx)}`;
+      c.corrAccount = c.corrAccount ?? '30101810900000000603';
+      c.legalAddress = c.legalAddress ?? 'г. Нижний Новгород, ул. Производственная, д. 12';
+      c.actualAddress = c.actualAddress ?? 'г. Нижний Новгород, ул. Производственная, д. 12';
+      c.contracts = c.contracts ?? [
+        { id: `cnt-${c.id}`, name: 'Договор обслуживания автопарка', number: `Д-2026/${idx + 1}`, date: '2026-01-15' },
+      ];
+      c.discountCardId = c.discountCardId ?? 'dc-corp';
+    } else {
+      c.birthDate = c.birthDate ?? '1986-05-14';
+      c.address = c.address ?? 'г. Нижний Новгород, пр. Ленина, д. 44';
+      c.discountCardId = c.discountCardId ?? (idx === 0 ? 'dc-regular' : '');
+    }
+    c.appeals = c.appeals ?? [
+      {
+        id: `ap-${c.id}`,
+        date: `${yesterday}T11:20`,
+        type: 'Звонок',
+        direction: 'Входящее',
+        comment: 'Уточнение стоимости ТО и наличия запчастей',
+        responsible: 'Алексей Морозов',
+      },
+    ];
+  });
+
+  // Add 2 demo suppliers in Контрагенты
+  clients.push(
+    {
+      id: 'cl-sup-1',
+      name: 'ООО «ДемоОйл Поставка»',
+      category: 'Поставщики',
+      kind: 'company',
+      phone: '+7 (831) 200-10-10',
+      email: 'opt@demooil.ru',
+      contactPerson: 'Игорь Семёнов',
+      inn: '5257098111',
+      kpp: '525701001',
+      ogrn: '1125257004210',
+      bank: 'ПАО Сбербанк',
+      bik: '042202603',
+      checkingAccount: '40702810142000001111',
+      corrAccount: '30101810900000000603',
+      legalAddress: 'г. Нижний Новгород, Московское ш., д. 215',
+      actualAddress: 'г. Нижний Новгород, Московское ш., д. 215',
+      vehicles: [],
+      contracts: [{ id: 'cnt-sup-1', name: 'Договор поставки ГСМ', number: 'П-2026/04', date: '2026-02-01' }],
+      appeals: [],
+      notes: 'Основной поставщик масел и техжидкостей',
+    },
+    {
+      id: 'cl-sup-2',
+      name: 'ООО «ГАЗ-Деталь Опт»',
+      category: 'Поставщики',
+      kind: 'company',
+      phone: '+7 (831) 200-20-20',
+      email: 'orders@gazdetal-demo.ru',
+      contactPerson: 'Мария Кравцова',
+      inn: '5256044222',
+      kpp: '525601001',
+      ogrn: '1145256009812',
+      bank: 'АО Альфа-Банк',
+      bik: '044525593',
+      checkingAccount: '40702810402000002222',
+      corrAccount: '30101810200000000593',
+      legalAddress: 'г. Нижний Новгород, пр. Бусыгина, д. 1',
+      actualAddress: 'г. Нижний Новгород, пр. Бусыгина, д. 1',
+      vehicles: [],
+      contracts: [{ id: 'cnt-sup-2', name: 'Договор поставки запчастей ГАЗ', number: 'П-2026/09', date: '2026-03-10' }],
+      appeals: [],
+      notes: 'Оригинальные запчасти ГАЗель Next / ГАЗон Next',
+    }
+  );
+
+  // Enrich staff with Splus 4-tab fields
+  staff.forEach((st, idx) => {
+    st.hiredAt = st.hiredAt ?? `2024-0${idx + 2}-10`;
+    st.birthDate = st.birthDate ?? `198${idx + 5}-04-12`;
+    st.email = st.email ?? `staff${idx + 1}@gaz-service-demo.ru`;
+    st.address = st.address ?? 'г. Нижний Новгород';
+    st.systemAccess = idx === 0 ? 'allowed' : 'denied';
+    st.accessRole = idx === 0 ? 'Мастер-приёмщик' : 'Механик';
+    st.salaryScheme = idx === 0 ? 'percent' : idx === 1 ? 'percent' : 'hourly';
+    st.hourlyRate = st.hourlyRate ?? 650;
+    st.baseSalary = st.baseSalary ?? 45000;
+    st.fixedSalary = st.fixedSalary ?? 2500;
+    st.passport = st.passport ?? {
+      seriesNumber: `22 1${idx} 45012${idx}`,
+      issuedBy: 'ГУ МВД России по Нижегородской области',
+      issueDate: '2018-06-20',
+      issuePlace: 'г. Нижний Новгород',
+    };
+  });
+
+  const supplierOrders: SupplierOrder[] = [
+    {
+      id: 'so-1',
+      date: `${yesterday} 14:30`,
+      itemId: 'wh-actuator',
+      itemName: 'Актуатор ТНВД (ДВС 2.8)',
+      oem: 'DEMO-ACT-0928',
+      unit: 'шт',
+      qty: 3,
+      purchasePrice: 11500,
+      supplier: 'ООО «ГАЗ-Деталь Опт»',
+      status: 'ordered',
+    },
+    {
+      id: 'so-2',
+      date: `${today} 09:15`,
+      itemId: 'wh-valve-in',
+      itemName: 'Клапан впускной (ДВС 2.8)',
+      oem: 'DEMO-VLV-IN28',
+      unit: 'шт',
+      qty: 16,
+      purchasePrice: 620,
+      supplier: 'ООО «ГАЗ-Деталь Опт»',
+      status: 'ordered',
+    },
+  ];
+
+  const transfers: StockTransfer[] = [
+    {
+      id: 'tr-1',
+      number: '1',
+      date: `${yesterday} 16:40`,
+      fromWarehouse: 'Основной склад',
+      toWarehouse: 'Склад моторного цеха',
+      lines: [
+        { id: 'trl-1', itemId: 'wh-gasket', name: 'Прокладка клапанной крышки', oem: 'DEMO-GSK-5255', unit: 'шт', qty: 2 },
+      ],
+      comment: 'Перемещение для капремонта ДВС 2.8',
+    },
+  ];
+
+  const sales: Sale[] = [
+    {
+      id: 'sale-1',
+      number: 'П-1001',
+      date: `${yesterday}T15:10`,
+      status: 'shipped',
+      kind: 'wholesale',
+      clientId: clients[1]?.id,
+      clientName: clients[1]?.name ?? 'ООО «СеверЛогистик»',
+      lines: [
+        { id: 'sl-1', itemId: 'wh-oil-10w40', name: 'Масло моторное 10W-40 (разливное)', oem: 'DEMO-OIL-1040', unit: 'л', qty: 20, price: 680, discountPct: 5 },
+        { id: 'sl-2', itemId: 'wh-flt-oil', name: 'Фильтр масляный (ДВС 2.8)', oem: 'DEMO-FLT-OIL28', unit: 'шт', qty: 4, price: 790, discountPct: 0 },
+      ],
+      discountPct: 0,
+      comment: 'Отгрузка на собственный гараж клиента',
+      deductedItems: { 'wh-oil-10w40': 20, 'wh-flt-oil': 4 },
+    },
+    {
+      id: 'sale-2',
+      number: 'П-1002',
+      date: `${today}T11:25`,
+      status: 'draft',
+      kind: 'retail',
+      clientId: clients[0]?.id,
+      clientName: clients[0]?.name ?? 'Демо-клиент Андрей Смирнов',
+      lines: [
+        { id: 'sl-3', itemId: 'wh-belt', name: 'Ремень приводной поликлиновой', oem: 'DEMO-BLT-6PK', unit: 'шт', qty: 1, price: 1550, discountPct: 0 },
+      ],
+      discountPct: 0,
+      comment: 'Самовывоз вечером',
+      deductedItems: {},
+    },
+  ];
+
+  const customerOrders: CustomerOrder[] = [
+    {
+      id: 'co-1',
+      number: 'ЗК-2001',
+      createdAt: `${yesterday}T12:00`,
+      deliveryDate: tomorrow,
+      clientId: clients[2]?.id,
+      clientName: clients[2]?.name ?? 'ИП Соколов Максим',
+      phone: clients[2]?.phone ?? '+7 (900) 000-03-03',
+      lines: [
+        { id: 'col-1', itemId: 'wh-clutch', name: 'Комплект сцепления (ГАЗель Next)', oem: 'DEMO-CLT-NEXT', unit: 'компл', qty: 1, price: 14800, discountPct: 0 },
+      ],
+      discountPct: 0,
+      status: 'ready',
+      comment: 'Клиент заберёт завтра утром',
+    },
+    {
+      id: 'co-2',
+      number: 'ЗК-2002',
+      createdAt: `${today}T09:40`,
+      deliveryDate: addDays(today, 3),
+      clientId: clients[3]?.id,
+      clientName: clients[3]?.name ?? 'ТК «ВолгаГруз»',
+      phone: clients[3]?.phone ?? '+7 (900) 000-04-04',
+      lines: [
+        { id: 'col-2', itemId: 'wh-actuator', name: 'Актуатор ТНВД (ДВС 2.8)', oem: 'DEMO-ACT-0928', unit: 'шт', qty: 2, price: 16200, discountPct: 5 },
+      ],
+      discountPct: 0,
+      status: 'ordered',
+      comment: 'Ждём поставку от ООО «ГАЗ-Деталь Опт»',
+    },
+  ];
+
+  const salaryAccruals: SalaryAccrual[] = [
+    {
+      id: 'sa-1',
+      date: `${yesterday}T18:30`,
+      staffId: staff[0]?.id ?? 'st-1',
+      staffName: staff[0]?.name ?? 'Алексей Морозов',
+      amount: 3200,
+      comment: 'Премия за выработку по посту №1',
+    },
+    {
+      id: 'sa-2',
+      date: `${today}T10:00`,
+      staffId: staff[1]?.id ?? 'st-2',
+      staffName: staff[1]?.name ?? 'Дмитрий Кузнецов',
+      amount: 2500,
+      comment: 'Сверхурочная сборка ГБЦ',
+    },
+  ];
+
+  const salaryPayouts: SalaryPayout[] = [
+    {
+      id: 'sp-1',
+      number: 'В-101',
+      createdAt: `${yesterday}T19:00`,
+      docDate: yesterday,
+      type: 'Аванс',
+      staffId: staff[0]?.id ?? 'st-1',
+      staffName: staff[0]?.name ?? 'Алексей Морозов',
+      article: 'Зарплата (аванс)',
+      amount: 20000,
+      comment: 'Аванс за первую половину месяца (реестр начислений)',
+    },
+    {
+      id: 'sp-2',
+      number: 'В-102',
+      createdAt: `${yesterday}T19:05`,
+      docDate: yesterday,
+      type: 'Аванс',
+      staffId: staff[1]?.id ?? 'st-2',
+      staffName: staff[1]?.name ?? 'Дмитрий Кузнецов',
+      article: 'Зарплата (аванс)',
+      amount: 18000,
+      comment: 'Аванс за первую половину месяца (реестр начислений)',
+    },
+  ];
+
+  const currentMonth = today.slice(0, 7);
+  const timesheets: TimesheetRecord[] = staff.map((st, idx) => {
+    const days: TimesheetRecord['days'] = {};
+    for (let d = 1; d <= 28; d++) {
+      const mod = (d + idx) % 7;
+      if (mod === 5 || mod === 6) days[d] = 'В';
+      else if (idx === 2 && d === 11) days[d] = 'Б';
+      else days[d] = idx === 0 ? '8' : '12';
+    }
+    return { staffId: st.id, month: currentMonth, days };
+  });
+
+  const taskSettings: TaskBoardSettings = {
+    types: ['Согласование', 'Заказ запчастей', 'Звонок клиенту', 'Контроль качества', 'Общая'],
+    templates: [
+      'Согласовать с клиентом доп. работы по дефектовке',
+      'Уточнить срок поставки запчастей у поставщика',
+      'Позвонить клиенту о готовности автомобиля',
+      'Проверить момент затяжки ГБЦ после прогрева',
+    ],
+    messages: [
+      'Здравствуйте! Ваш автомобиль готов к выдаче в ГАЗ-Сервис №1.',
+      'Напоминаем о плановом ТО через 10 000 км.',
+    ],
+  };
+
+  const tasks: CrmTask[] = [
+    {
+      id: 'tsk-demo-1',
+      title: 'Согласовать замену клапанов ГБЦ с ООО «СеверЛогистик»',
+      details: 'Отправить фото дефектовки и уточнить сроки по ЗН №40014',
+      taskType: 'Согласование',
+      responsibleId: staff[0]?.id ?? 'st-1',
+      responsibleName: staff[0]?.name ?? 'Алексей Морозов',
+      assigneeId: staff[0]?.id ?? 'st-1',
+      assigneeName: staff[0]?.name ?? 'Алексей Морозов',
+      status: 'В работе',
+      done: false,
+      priority: 'high',
+      dueDate: yesterday,
+      createdAt: `${addDays(today, -2)}T10:15`,
+      workOrderId: 'wo-101',
+      workOrderNumber: '40014',
+      clientId: clients[1]?.id,
+      clientName: 'ООО «СеверЛогистик»',
+      clientPhone: '+7 (900) 000-02-02',
+      vehiclePlate: 'А341КМ52',
+      vehicleVin: 'X96DEMO0000000341',
+    },
+    {
+      id: 'tsk-demo-2',
+      title: 'Заказать актуатор ТНВД на ГАЗон Next (Т409ВЕ52)',
+      details: 'Сверить OEM DEMO-ACT-0928 у «ГАЗ-Деталь Опт»',
+      taskType: 'Заказ запчастей',
+      responsibleId: staff[0]?.id ?? 'st-1',
+      responsibleName: staff[0]?.name ?? 'Алексей Морозов',
+      assigneeId: staff[2]?.id ?? 'st-3',
+      assigneeName: staff[2]?.name ?? 'Сергей Волков',
+      status: 'Новая',
+      done: false,
+      priority: 'high',
+      dueDate: today,
+      createdAt: `${today}T09:10`,
+      workOrderId: 'wo-104',
+      workOrderNumber: '40011',
+      clientId: clients[3]?.id,
+      clientName: 'ТК «ВолгаГруз»',
+      clientPhone: '+7 (900) 000-04-04',
+      vehiclePlate: 'Т409ВЕ52',
+    },
+    {
+      id: 'tsk-demo-3',
+      title: 'Позвонить ИП Соколов Максим по готовности тормозов',
+      details: 'Сообщить итоговую сумму и время выдачи',
+      taskType: 'Звонок клиенту',
+      responsibleId: staff[0]?.id ?? 'st-1',
+      responsibleName: staff[0]?.name ?? 'Алексей Морозов',
+      assigneeId: staff[1]?.id ?? 'st-2',
+      assigneeName: staff[1]?.name ?? 'Дмитрий Кузнецов',
+      status: 'Новая',
+      done: false,
+      priority: 'normal',
+      dueDate: tomorrow,
+      createdAt: `${today}T11:30`,
+      workOrderId: 'wo-103',
+      workOrderNumber: '40012',
+      clientId: clients[2]?.id,
+      clientName: 'ИП Соколов Максим',
+      clientPhone: '+7 (900) 000-03-03',
+      vehiclePlate: 'М271МН198',
+    },
+    {
+      id: 'tsk-demo-4',
+      title: 'Провести контрольный тест стартера после установки',
+      details: 'Проверить пуск на холодную и клеммы АКБ',
+      taskType: 'Контроль качества',
+      responsibleId: staff[0]?.id ?? 'st-1',
+      responsibleName: staff[0]?.name ?? 'Алексей Морозов',
+      assigneeId: staff[2]?.id ?? 'st-3',
+      assigneeName: staff[2]?.name ?? 'Сергей Волков',
+      status: 'Выполнена',
+      done: true,
+      priority: 'normal',
+      dueDate: yesterday,
+      createdAt: `${yesterday}T10:00`,
+      workOrderId: 'wo-105',
+      workOrderNumber: '40007',
+      clientName: 'Демо-клиент Виктор Орлов',
+      vehiclePlate: 'К504ТХ78',
+    },
+    {
+      id: 'tsk-demo-5',
+      title: 'Подготовить коммерческое предложение на шиномонтаж',
+      details: 'Клиент перенёс запрос на весенний сезон',
+      taskType: 'Общая',
+      responsibleId: staff[0]?.id ?? 'st-1',
+      responsibleName: staff[0]?.name ?? 'Алексей Морозов',
+      assigneeId: staff[1]?.id ?? 'st-2',
+      assigneeName: staff[1]?.name ?? 'Дмитрий Кузнецов',
+      status: 'Новая',
+      done: false,
+      cancelled: true,
+      priority: 'low',
+      dueDate: today,
+      createdAt: `${yesterday}T14:20`,
+      clientName: 'ООО «СеверЛогистик»',
+    },
+  ];
+
+  // Mirror tasks into workOrders so WorkOrderModal "Задачи" tab stays in sync
+  const syncedOrders = workOrders.map((wo) => ({
+    ...wo,
+    tasks: tasks
+      .filter((t) => t.workOrderId === wo.id)
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        assigneeId: t.assigneeId,
+        assigneeName: t.assigneeName,
+        done: t.done,
+        createdAt: t.createdAt,
+        status: t.status,
+        qty: t.qty ?? 1,
+        price: t.price ?? 0,
+      })),
+  }));
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     bookings,
-    workOrders,
+    workOrders: syncedOrders,
     warehouse,
     services,
     clients,
@@ -2024,6 +2484,17 @@ export function buildDemoState(): CrmState {
     receipts,
     adjustments,
     supplierOrders,
+    sales,
+    customerOrders,
+    transfers,
+    salaryAccruals,
+    salaryPayouts,
+    timesheets,
+    taskSettings,
+    warehouseCategories: ['Масла и ГСМ', 'Фильтры', 'Тормозная система', 'Электрика', 'Топливная система', 'Двигатель', 'Трансмиссия', 'Расходники'],
+    serviceCategories: ['Плановое ТО', 'Тормозная система', 'Электрика', 'Топливная система', 'Диагностика', 'Двигатель', 'Трансмиссия'],
+    contractorCategories: ['Клиенты', 'Корпоративные клиенты', 'Поставщики'],
+    tasks,
     settings,
   };
 }

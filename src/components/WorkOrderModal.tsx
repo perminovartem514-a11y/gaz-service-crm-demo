@@ -3,13 +3,11 @@ import {
   ClientRecord,
   CrmSettings,
   DiscountType,
-  PaymentMethod,
   ServiceItem,
   StaffMember,
   StatusId,
   WarehouseItem,
   WorkOrder,
-  WorkOrderPayment,
   WorkOrderProductLine,
   WorkOrderRecommendation,
   WorkOrderServiceLine,
@@ -39,12 +37,6 @@ interface WorkOrderModalProps {
   onQuickCreateClient?: (client: ClientRecord) => void;
 }
 
-const PAYMENT_LABELS: Record<PaymentMethod, string> = {
-  cash: 'Наличные',
-  card: 'Карта',
-  cashless: 'Безнал (счёт)',
-};
-
 export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   open,
   initialOrder,
@@ -71,10 +63,6 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   // Discount & payment panels
   const [showSvcDiscount, setShowSvcDiscount] = useState(false);
   const [showProdDiscount, setShowProdDiscount] = useState(false);
-  const [showPaymentForm, setShowPaymentForm] = useState(false);
-  const [payAmount, setPayAmount] = useState('');
-  const [payMethod, setPayMethod] = useState<PaymentMethod>('card');
-  const [payComment, setPayComment] = useState('');
 
   // Client tab expandables & picker
   const [showAppealReason, setShowAppealReason] = useState(false);
@@ -106,7 +94,6 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
       setValidationErrors([]);
       setPrintMenuOpen(false);
       setRespMenuOpen(false);
-      setShowPaymentForm(false);
       setShowSvcDiscount((cloned.serviceDiscountValue ?? cloned.serviceDiscountPct) > 0);
       setShowProdDiscount((cloned.productDiscountValue ?? cloned.productDiscountPct) > 0);
       setShowAppealReason(Boolean(cloned.appealReason?.trim()));
@@ -205,28 +192,6 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
     } else {
       updateDraft({ discountCard: cardName });
     }
-  };
-
-  const handleAddPayment = (e: React.FormEvent) => {
-    e.preventDefault();
-    const amount = roundMoney(parseFloat(payAmount.replace(',', '.')));
-    if (!Number.isFinite(amount) || amount <= 0) return;
-    const payment: WorkOrderPayment = {
-      id: makeId('pay'),
-      date: new Date().toISOString().slice(0, 16),
-      amount,
-      method: payMethod,
-      comment: payComment.trim() || undefined,
-    };
-    const nextPayments = [...(draft.payments ?? []), payment];
-    const nextPaid = roundMoney(draft.paidAmount + amount);
-    updateDraft({
-      payments: nextPayments,
-      paidAmount: nextPaid,
-    });
-    setPayAmount('');
-    setPayComment('');
-    setShowPaymentForm(false);
   };
 
   /* --- Services handlers --- */
@@ -426,7 +391,6 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   const svcDiscVal = draft.serviceDiscountValue ?? draft.serviceDiscountPct ?? 0;
   const prodDiscType: DiscountType = draft.productDiscountType ?? 'pct';
   const prodDiscVal = draft.productDiscountValue ?? draft.productDiscountPct ?? 0;
-  const balanceClient = roundMoney(draft.paidAmount - totals.grandTotal);
   const respCount = (draft.responsibleIds ?? []).length;
 
   return (
@@ -599,13 +563,6 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
             {/* Financial strip */}
             <div className="wo-finance-strip">
               <div className="wo-finance-left">
-                <div className="wo-balance-block">
-                  <span className="wo-finance-label">Баланс</span>
-                  <strong className={balanceClient < 0 ? 'text-danger' : 'text-success'}>
-                    {formatMoneyExact(balanceClient)}
-                  </strong>
-                </div>
-
                 <div className="wo-discount-links">
                   {!showSvcDiscount ? (
                     <button
@@ -692,93 +649,9 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                   <div className="wo-sum-main">
                     Сумма заказа: <strong>{formatMoneyExact(totals.grandTotal)}</strong>
                   </div>
-                  <div className="wo-sum-due">
-                    К оплате:{' '}
-                    <strong className={totals.balanceDue > 0 ? 'text-danger' : 'text-success'}>
-                      {formatMoneyExact(Math.max(0, totals.balanceDue))}
-                    </strong>
-                    {draft.paidAmount > 0 && (
-                      <span className="wo-paid-pill">
-                        Оплачено: {formatMoneyExact(draft.paidAmount)}
-                      </span>
-                    )}
-                  </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn-accent wo-pay-btn"
-                  onClick={() => {
-                    setPayAmount(String(Math.max(0, totals.balanceDue)));
-                    setShowPaymentForm((v) => !v);
-                  }}
-                >
-                  ПРИНЯТЬ ОПЛАТУ
-                </button>
               </div>
             </div>
-
-            {/* Inline Payment Form */}
-            {showPaymentForm && (
-              <form className="wo-payment-panel" onSubmit={handleAddPayment}>
-                <div className="wo-payment-panel-title">Принять оплату по заказ-наряду № {draft.number}</div>
-                <div className="wo-payment-grid">
-                  <label className="wo-field-box">
-                    <span>Сумма (₽)</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      required
-                      value={payAmount}
-                      onChange={(e) => setPayAmount(e.target.value)}
-                    />
-                  </label>
-                  <label className="wo-field-box">
-                    <span>Способ оплаты</span>
-                    <select
-                      value={payMethod}
-                      onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                    >
-                      <option value="cash">Наличные</option>
-                      <option value="card">Банковская карта</option>
-                      <option value="cashless">Безналичный расчёт</option>
-                    </select>
-                  </label>
-                  <label className="wo-field-box">
-                    <span>Комментарий</span>
-                    <input
-                      type="text"
-                      placeholder="Например, аванс или закрытие"
-                      value={payComment}
-                      onChange={(e) => setPayComment(e.target.value)}
-                    />
-                  </label>
-                  <div className="wo-payment-submit-wrap">
-                    <button type="submit" className="btn-success">
-                      Зачислить
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => setShowPaymentForm(false)}
-                    >
-                      Отмена
-                    </button>
-                  </div>
-                </div>
-                {(draft.payments ?? []).length > 0 && (
-                  <div className="wo-payments-history">
-                    <strong>История оплат:</strong>{' '}
-                    {(draft.payments ?? []).map((p) => (
-                      <span key={p.id} className="wo-payment-tag">
-                        {formatRuDateTime(p.date)} · {PAYMENT_LABELS[p.method]} ·{' '}
-                        {formatMoneyExact(p.amount)}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </form>
-            )}
 
             {/* Tabs bar + right icons */}
             <div className="wo-tabs-bar">

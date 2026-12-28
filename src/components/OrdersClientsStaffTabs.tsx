@@ -202,7 +202,7 @@ export const ClientsTab: React.FC<ClientsTabProps> = ({
     <div className="tab-page">
       <div className="tab-page-header">
         <div>
-          <h1>Клиенты и автомобили</h1>
+          <h1>Контрагенты</h1>
           <p>База клиентов для мгновенного поиска по госномеру в заказ-наряде</p>
         </div>
         <button
@@ -210,13 +210,13 @@ export const ClientsTab: React.FC<ClientsTabProps> = ({
           className="btn-primary"
           onClick={() => setShowAdd((v) => !v)}
         >
-          {showAdd ? 'Скрыть форму' : '+ Новый клиент'}
+          {showAdd ? 'Скрыть форму' : '+ Новый контрагент'}
         </button>
       </div>
 
       {showAdd && (
         <form className="panel-card" style={{ marginBottom: 14 }} onSubmit={handleAdd}>
-          <h3>Добавить клиента и автомобиль</h3>
+          <h3>Добавить контрагента и автомобиль</h3>
           <div className="form-grid-2">
             <label className="form-field">
               <span>ФИО или компания *</span>
@@ -258,7 +258,7 @@ export const ClientsTab: React.FC<ClientsTabProps> = ({
           </div>
           <div style={{ marginTop: 10 }}>
             <button type="submit" className="btn-success btn-sm">
-              Сохранить клиента
+              Сохранить контрагента
             </button>
           </div>
         </form>

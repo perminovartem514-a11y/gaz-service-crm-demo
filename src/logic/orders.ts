@@ -53,7 +53,6 @@ export const ORDER_COLUMNS: OrderColumnDef[] = [
   { key: 'vin', label: 'VIN', defaultVisible: false, sortable: true },
   { key: 'mileage', label: 'Пробег', defaultVisible: false, sortable: true },
   { key: 'total', label: 'Сумма', defaultVisible: true, sortable: false },
-  { key: 'paid', label: 'Оплачено', defaultVisible: true, sortable: true },
   { key: 'status', label: 'Статус', defaultVisible: true, sortable: true },
   { key: 'complexity', label: 'Сложность', defaultVisible: false, sortable: true },
   { key: 'adSource', label: 'Источники рекламы', defaultVisible: false, sortable: true },

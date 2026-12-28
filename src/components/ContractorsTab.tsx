@@ -1,0 +1,1128 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ClientAppeal,
+  ClientContract,
+  ClientRecord,
+  CounterpartyKind,
+  DiscountCardItem,
+  Sale,
+  VehicleRecord,
+  WorkOrder,
+  formatMoney,
+  formatRuDateTime,
+  makeId,
+} from '../types';
+import { calcWorkOrderTotals } from '../logic/math';
+import { calcSaleTotals, inferCounterpartyKind } from '../logic/sales';
+import { escapeCsvCell } from '../logic/reports';
+
+type CardTab = 'main' | 'contracts' | 'vehicles' | 'discount' | 'appeals' | 'reconcile';
+
+interface ContractorsTabProps {
+  clients: ClientRecord[];
+  workOrders: WorkOrder[];
+  sales: Sale[];
+  discountCards: DiscountCardItem[];
+  categories: string[];
+  onAddCategory: (name: string) => void;
+  onSaveClient: (client: ClientRecord, isNew: boolean) => void;
+  onDeleteClient: (clientId: string) => void;
+  onCreateWorkOrderForClient: (client: ClientRecord, vehicle: VehicleRecord) => void;
+}
+
+const COLS = [
+  { id: 'name', label: 'Контрагент' },
+  { id: 'vehicle', label: 'Авто' },
+  { id: 'plate', label: 'Номер авто' },
+  { id: 'phone', label: 'Телефон' },
+  { id: 'kind', label: 'Тип' },
+  { id: 'inn', label: 'ИНН' },
+] as const;
+
+export const ContractorsTab: React.FC<ContractorsTabProps> = ({
+  clients,
+  workOrders,
+  sales,
+  discountCards,
+  categories,
+  onAddCategory,
+  onSaveClient,
+  onDeleteClient,
+  onCreateWorkOrderForClient,
+}) => {
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [kindFilter, setKindFilter] = useState<CounterpartyKind | 'all'>('all');
+  const [colPickerOpen, setColPickerOpen] = useState(false);
+  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>({
+    name: true,
+    vehicle: true,
+    plate: true,
+    phone: true,
+    kind: false,
+    inn: false,
+  });
+
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+
+  const [editing, setEditing] = useState<{ data: ClientRecord; isNew: boolean } | null>(null);
+  const [cardTab, setCardTab] = useState<CardTab>('main');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  // Quick sub-form states inside modal
+  const [newContractName, setNewContractName] = useState('');
+  const [newContractNum, setNewContractNum] = useState('');
+  const [newVehModel, setNewVehModel] = useState('');
+  const [newVehPlate, setNewVehPlate] = useState('');
+  const [newVehVin, setNewVehVin] = useState('');
+  const [newAppealText, setNewAppealText] = useState('');
+  const [newAppealType, setNewAppealType] = useState<ClientAppeal['type']>('Звонок');
+  const [extraPhoneInput, setExtraPhoneInput] = useState('');
+
+  const allCategories = useMemo(() => {
+    const set = new Set<string>(['Клиенты', 'Корпоративные клиенты', 'Поставщики', ...categories]);
+    for (const c of clients) if (c.category) set.add(c.category);
+    return Array.from(set);
+  }, [categories, clients]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return clients.filter((c) => {
+      if (selectedCategory !== 'all' && (c.category || 'Клиенты') !== selectedCategory) return false;
+      const k = inferCounterpartyKind(c);
+      if (kindFilter !== 'all' && k !== kindFilter) return false;
+      if (q) {
+        const hay = [
+          c.name,
+          c.phone,
+          c.inn ?? '',
+          c.email ?? '',
+          ...c.vehicles.map((v) => v.model + ' ' + v.plate + ' ' + v.vin),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [clients, selectedCategory, kindFilter, search]);
+
+  const openNew = () => {
+    setCardTab('main');
+    setEditing({
+      isNew: true,
+      data: {
+        id: makeId('cl'),
+        name: '',
+        category: selectedCategory !== 'all' ? selectedCategory : 'Клиенты',
+        kind: 'person',
+        phone: '',
+        extraPhones: [],
+        vehicles: [],
+        contracts: [],
+        appeals: [],
+      },
+    });
+  };
+
+  const openEdit = (c: ClientRecord) => {
+    setCardTab('main');
+    setEditing({
+      isNew: false,
+      data: {
+        ...c,
+        kind: inferCounterpartyKind(c),
+        extraPhones: [...(c.extraPhones ?? [])],
+        vehicles: c.vehicles.map((v) => ({ ...v })),
+        contracts: (c.contracts ?? []).map((x) => ({ ...x })),
+        appeals: (c.appeals ?? []).map((x) => ({ ...x })),
+      },
+    });
+  };
+
+  const exportCsv = () => {
+    const header = ['Категория', 'Тип', 'Контрагент', 'Авто', 'Номер авто', 'Телефон', 'ИНН', 'E-mail'];
+    const rows = filtered.map((c) =>
+      [
+        c.category || 'Клиенты',
+        inferCounterpartyKind(c) === 'company' ? 'Юр.лицо' : 'Физ.лицо',
+        c.name,
+        c.vehicles.map((v) => v.model).join(', '),
+        c.vehicles.map((v) => v.plate).join(', '),
+        c.phone,
+        c.inn ?? '',
+        c.email ?? '',
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    );
+    const csv = '\uFEFF' + [header.map(escapeCsvCell).join(';'), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'kontragenty.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const reconcileRows = useMemo(() => {
+    if (!editing) return [];
+    const cid = editing.data.id;
+    const cname = editing.data.name;
+    const rows: { date: string; doc: string; amount: number; kind: string }[] = [];
+    for (const wo of workOrders) {
+      if (wo.clientId === cid || (cname && wo.clientName === cname)) {
+        const d = wo.startDateTime.slice(0, 10);
+        if (dateFrom && d < dateFrom) continue;
+        if (dateTo && d > dateTo) continue;
+        rows.push({
+          date: wo.startDateTime,
+          doc: 'Заказ-наряд №' + wo.number + ' (' + wo.vehicleModel + ')',
+          amount: calcWorkOrderTotals(wo).grandTotal,
+          kind: 'Заказ-наряд',
+        });
+      }
+    }
+    for (const s of sales) {
+      if (s.clientId === cid || (cname && s.clientName === cname)) {
+        const d = s.date.slice(0, 10);
+        if (dateFrom && d < dateFrom) continue;
+        if (dateTo && d > dateTo) continue;
+        rows.push({
+          date: s.date,
+          doc: 'Отгрузка ' + s.number,
+          amount: calcSaleTotals(s).total,
+          kind: 'Продажа',
+        });
+      }
+    }
+    return rows.sort((a, b) => b.date.localeCompare(a.date));
+  }, [editing, workOrders, sales, dateFrom, dateTo]);
+
+  return (
+    <div className="tab-page">
+      <div className="tab-page-header">
+        <div>
+          <h1>Контрагенты</h1>
+          <p>Клиенты и поставщики: физлица и юрлица, договоры, автомобили, скидки и сверка документов</p>
+        </div>
+        <div className="header-actions-inline">
+          <button type="button" className="btn-outline" onClick={exportCsv}>
+            Выгрузка
+          </button>
+          <button type="button" className="btn-outline" onClick={() => setCatModalOpen(true)}>
+            + Добавить категорию
+          </button>
+          <div className="col-picker-wrap">
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => setColPickerOpen((v) => !v)}
+            >
+              Столбцы ▾
+            </button>
+            {colPickerOpen && (
+              <div className="col-picker-menu">
+                {COLS.map((c) => (
+                  <label key={c.id} className="col-picker-item">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(visibleCols[c.id])}
+                      onChange={(e) =>
+                        setVisibleCols((p) => ({ ...p, [c.id]: e.target.checked }))
+                      }
+                    />
+                    <span>{c.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          <button type="button" className="btn-primary" onClick={openNew}>
+            + Добавить контрагента
+          </button>
+        </div>
+      </div>
+
+      <div className="folder-split-layout">
+        <aside className="folder-tree-panel">
+          <div className="folder-tree-title">Категории</div>
+          <button
+            type="button"
+            className={'folder-tree-item ' + (selectedCategory === 'all' ? 'active' : '')}
+            onClick={() => setSelectedCategory('all')}
+          >
+            <span>📁 Все</span>
+            <span className="folder-count">{clients.length}</span>
+          </button>
+          {allCategories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              className={'folder-tree-item ' + (selectedCategory === cat ? 'active' : '')}
+              onClick={() => setSelectedCategory(cat)}
+            >
+              <span>📂 {cat}</span>
+              <span className="folder-count">
+                {clients.filter((c) => (c.category || 'Клиенты') === cat).length}
+              </span>
+            </button>
+          ))}
+        </aside>
+
+        <div className="folder-main-panel">
+          <div className="filter-bar">
+            <input
+              type="text"
+              className="filter-search"
+              placeholder="Поиск: введите наименование, телефон, госномер или ИНН..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <select
+              className="post-select"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value as CounterpartyKind | 'all')}
+            >
+              <option value="all">Все типы</option>
+              <option value="person">Физ.лицо</option>
+              <option value="company">Юр.лицо</option>
+            </select>
+          </div>
+
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  {visibleCols.name && <th>Контрагент</th>}
+                  {visibleCols.vehicle && <th>Авто</th>}
+                  {visibleCols.plate && <th>Номер авто</th>}
+                  {visibleCols.phone && <th>Телефон</th>}
+                  {visibleCols.kind && <th>Тип</th>}
+                  {visibleCols.inn && <th>ИНН</th>}
+                  <th className="num">Действия</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((c) => {
+                  const firstVeh = c.vehicles[0];
+                  return (
+                    <tr key={c.id}>
+                      {visibleCols.name && (
+                        <td className="font-medium">
+                          <button
+                            type="button"
+                            className="link-cell-btn"
+                            onClick={() => openEdit(c)}
+                          >
+                            {c.name}
+                          </button>
+                        </td>
+                      )}
+                      {visibleCols.vehicle && (
+                        <td>
+                          {c.vehicles.length > 0
+                            ? c.vehicles.map((v) => v.model).join(', ')
+                            : '—'}
+                        </td>
+                      )}
+                      {visibleCols.plate && (
+                        <td className="mono">
+                          {c.vehicles.length > 0
+                            ? c.vehicles.map((v) => v.plate).join(', ')
+                            : '—'}
+                        </td>
+                      )}
+                      {visibleCols.phone && <td className="mono">{c.phone || '—'}</td>}
+                      {visibleCols.kind && (
+                        <td>{inferCounterpartyKind(c) === 'company' ? 'Юр.лицо' : 'Физ.лицо'}</td>
+                      )}
+                      {visibleCols.inn && <td className="mono">{c.inn || '—'}</td>}
+                      <td className="num row-actions-cell">
+                        {firstVeh && (
+                          <button
+                            type="button"
+                            className="btn-xs-outline"
+                            onClick={() => onCreateWorkOrderForClient(c, firstVeh)}
+                          >
+                            + ЗН
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="icon-btn-sm"
+                          title="Карточка контрагента (6 вкладок)"
+                          onClick={() => openEdit(c)}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn-sm danger"
+                          title="Удалить"
+                          onClick={() => onDeleteClient(c.id)}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="empty-table-cell">
+                      Контрагенты не найдены
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            <div className="table-footer-bar">
+              <span>Всего: {filtered.length} записей</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Full 6-tab Splus Counterparty Card Modal */}
+      {editing && (
+        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+          <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>
+                {editing.isNew ? 'Новый контрагент' : 'Контрагент: ' + editing.data.name}
+              </h2>
+              <button type="button" className="modal-close" onClick={() => setEditing(null)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="subtabs-bar compact-subtabs scrollable-subtabs">
+                {(
+                  [
+                    { id: 'main', label: 'Основная' },
+                    { id: 'contracts', label: 'Договоры (' + (editing.data.contracts?.length ?? 0) + ')' },
+                    { id: 'vehicles', label: 'Автомобили (' + editing.data.vehicles.length + ')' },
+                    { id: 'discount', label: 'Дисконтная карта' },
+                    { id: 'appeals', label: 'Обращения (' + (editing.data.appeals?.length ?? 0) + ')' },
+                    { id: 'reconcile', label: 'Сверка' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={'subtab-btn ' + (cardTab === t.id ? 'active' : '')}
+                    onClick={() => setCardTab(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* TAB 1: ОСНОВНАЯ (Физ.лицо / Юр.лицо) */}
+              {cardTab === 'main' && (
+                <div>
+                  <div className="radio-switch-row">
+                    <label className="radio-pill">
+                      <input
+                        type="radio"
+                        name="cpKind"
+                        checked={editing.data.kind !== 'company'}
+                        onChange={() =>
+                          setEditing({ ...editing, data: { ...editing.data, kind: 'person' } })
+                        }
+                      />
+                      <span>Физ.лицо</span>
+                    </label>
+                    <label className="radio-pill">
+                      <input
+                        type="radio"
+                        name="cpKind"
+                        checked={editing.data.kind === 'company'}
+                        onChange={() =>
+                          setEditing({ ...editing, data: { ...editing.data, kind: 'company' } })
+                        }
+                      />
+                      <span>Юр.лицо</span>
+                    </label>
+                  </div>
+
+                  <div className="form-grid-3">
+                    <label className="field-label">
+                      Категория
+                      <select
+                        value={editing.data.category ?? 'Клиенты'}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            data: { ...editing.data, category: e.target.value },
+                          })
+                        }
+                      >
+                        {allCategories.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field-label">
+                      {editing.data.kind === 'company' ? 'Наименование' : 'ФИО'}
+                      <input
+                        type="text"
+                        value={editing.data.name}
+                        onChange={(e) =>
+                          setEditing({ ...editing, data: { ...editing.data, name: e.target.value } })
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      Телефон
+                      <input
+                        type="text"
+                        value={editing.data.phone}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            data: { ...editing.data, phone: e.target.value },
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="form-grid-3">
+                    <label className="field-label">
+                      E-mail
+                      <input
+                        type="email"
+                        value={editing.data.email ?? ''}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            data: { ...editing.data, email: e.target.value },
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      Контактное лицо
+                      <input
+                        type="text"
+                        value={editing.data.contactPerson ?? ''}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            data: { ...editing.data, contactPerson: e.target.value },
+                          })
+                        }
+                      />
+                    </label>
+                    {editing.data.kind !== 'company' ? (
+                      <label className="field-label">
+                        Дата рождения
+                        <input
+                          type="date"
+                          value={editing.data.birthDate ?? ''}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              data: { ...editing.data, birthDate: e.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    ) : (
+                      <label className="field-label">
+                        ИНН
+                        <input
+                          type="text"
+                          value={editing.data.inn ?? ''}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              data: { ...editing.data, inn: e.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  {editing.data.kind !== 'company' ? (
+                    <div className="form-grid-2">
+                      <label className="field-label">
+                        Адрес проживания
+                        <input
+                          type="text"
+                          value={editing.data.address ?? ''}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              data: { ...editing.data, address: e.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                      <div className="field-label">
+                        Дополнительные телефоны
+                        <div className="inline-add-row">
+                          <input
+                            type="text"
+                            placeholder="+7 (900) ..."
+                            value={extraPhoneInput}
+                            onChange={(e) => setExtraPhoneInput(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn-outline"
+                            onClick={() => {
+                              if (!extraPhoneInput.trim()) return;
+                              setEditing({
+                                ...editing,
+                                data: {
+                                  ...editing.data,
+                                  extraPhones: [
+                                    ...(editing.data.extraPhones ?? []),
+                                    extraPhoneInput.trim(),
+                                  ],
+                                },
+                              });
+                              setExtraPhoneInput('');
+                            }}
+                          >
+                            + Доп. телефон
+                          </button>
+                        </div>
+                        {(editing.data.extraPhones ?? []).length > 0 && (
+                          <div className="chip-row">
+                            {(editing.data.extraPhones ?? []).map((ph, i) => (
+                              <span key={ph + i} className="badge-pill">
+                                {ph}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="form-grid-3">
+                        <label className="field-label">
+                          КПП
+                          <input
+                            type="text"
+                            value={editing.data.kpp ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, kpp: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field-label">
+                          ОГРН
+                          <input
+                            type="text"
+                            value={editing.data.ogrn ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, ogrn: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field-label">
+                          БИК
+                          <input
+                            type="text"
+                            value={editing.data.bik ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, bik: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                      <div className="form-grid-3">
+                        <label className="field-label">
+                          Банк
+                          <input
+                            type="text"
+                            value={editing.data.bank ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, bank: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field-label">
+                          Расчетный счет
+                          <input
+                            type="text"
+                            value={editing.data.checkingAccount ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, checkingAccount: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field-label">
+                          Корреспондентский счет
+                          <input
+                            type="text"
+                            value={editing.data.corrAccount ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, corrAccount: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                      <div className="form-grid-2">
+                        <label className="field-label">
+                          Юридический адрес
+                          <input
+                            type="text"
+                            value={editing.data.legalAddress ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, legalAddress: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field-label">
+                          Фактический адрес
+                          <input
+                            type="text"
+                            value={editing.data.actualAddress ?? ''}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, actualAddress: e.target.value },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    </>
+                  )}
+
+                  <label className="field-label">
+                    Комментарий
+                    <textarea
+                      rows={2}
+                      value={editing.data.notes ?? ''}
+                      onChange={(e) =>
+                        setEditing({ ...editing, data: { ...editing.data, notes: e.target.value } })
+                      }
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* TAB 2: ДОГОВОРЫ */}
+              {cardTab === 'contracts' && (
+                <div>
+                  <div className="inline-add-row">
+                    <input
+                      type="text"
+                      placeholder="Наименование договора"
+                      value={newContractName}
+                      onChange={(e) => setNewContractName(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="№ договора"
+                      value={newContractNum}
+                      onChange={(e) => setNewContractNum(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => {
+                        if (!newContractName.trim()) return;
+                        const next: ClientContract = {
+                          id: makeId('cnt'),
+                          name: newContractName.trim(),
+                          number: newContractNum.trim(),
+                          date: new Date().toISOString().slice(0, 10),
+                        };
+                        setEditing({
+                          ...editing,
+                          data: {
+                            ...editing.data,
+                            contracts: [...(editing.data.contracts ?? []), next],
+                          },
+                        });
+                        setNewContractName('');
+                        setNewContractNum('');
+                      }}
+                    >
+                      + Добавить договор
+                    </button>
+                  </div>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Наименование</th>
+                        <th>Номер</th>
+                        <th>Дата</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(editing.data.contracts ?? []).map((ct) => (
+                        <tr key={ct.id}>
+                          <td className="font-medium">{ct.name}</td>
+                          <td className="mono">{ct.number || '—'}</td>
+                          <td className="mono">{ct.date || '—'}</td>
+                          <td className="num">
+                            <button
+                              type="button"
+                              className="icon-btn-sm danger"
+                              onClick={() =>
+                                setEditing({
+                                  ...editing,
+                                  data: {
+                                    ...editing.data,
+                                    contracts: (editing.data.contracts ?? []).filter(
+                                      (x) => x.id !== ct.id
+                                    ),
+                                  },
+                                })
+                              }
+                            >
+                              ✕
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* TAB 3: АВТОМОБИЛИ */}
+              {cardTab === 'vehicles' && (
+                <div>
+                  <div className="inline-add-row">
+                    <input
+                      type="text"
+                      placeholder="Марка и модель (ГАЗель Next)"
+                      value={newVehModel}
+                      onChange={(e) => setNewVehModel(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Госномер (А123ВС52)"
+                      value={newVehPlate}
+                      onChange={(e) => setNewVehPlate(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="VIN"
+                      value={newVehVin}
+                      onChange={(e) => setNewVehVin(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => {
+                        if (!newVehModel.trim()) return;
+                        const veh: VehicleRecord = {
+                          id: makeId('veh'),
+                          model: newVehModel.trim(),
+                          plate: newVehPlate.trim().toUpperCase(),
+                          vin: newVehVin.trim().toUpperCase(),
+                          mileage: 0,
+                        };
+                        setEditing({
+                          ...editing,
+                          data: { ...editing.data, vehicles: [...editing.data.vehicles, veh] },
+                        });
+                        setNewVehModel('');
+                        setNewVehPlate('');
+                        setNewVehVin('');
+                      }}
+                    >
+                      + Добавить авто
+                    </button>
+                  </div>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Наименование</th>
+                        <th>Номер</th>
+                        <th>VIN</th>
+                        <th className="num">Пробег</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {editing.data.vehicles.map((v) => (
+                        <tr key={v.id}>
+                          <td className="font-medium">{v.model}</td>
+                          <td className="mono">{v.plate || '—'}</td>
+                          <td className="mono">{v.vin || '—'}</td>
+                          <td className="num mono">{v.mileage.toLocaleString('ru-RU')} км</td>
+                          <td className="num">
+                            <button
+                              type="button"
+                              className="icon-btn-sm danger"
+                              onClick={() =>
+                                setEditing({
+                                  ...editing,
+                                  data: {
+                                    ...editing.data,
+                                    vehicles: editing.data.vehicles.filter((x) => x.id !== v.id),
+                                  },
+                                })
+                              }
+                            >
+                              ✕
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* TAB 4: ДИСКОНТНАЯ КАРТА */}
+              {cardTab === 'discount' && (
+                <div className="form-grid-2">
+                  <label className="field-label">
+                    Дисконтная карта клиента
+                    <select
+                      value={editing.data.discountCardId ?? ''}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          data: { ...editing.data, discountCardId: e.target.value },
+                        })
+                      }
+                    >
+                      <option value="">Без карты</option>
+                      {discountCards.map((dc) => (
+                        <option key={dc.id} value={dc.id}>
+                          {dc.name} ({dc.discountPct}%)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+
+              {/* TAB 5: ОБРАЩЕНИЯ */}
+              {cardTab === 'appeals' && (
+                <div>
+                  <div className="inline-add-row">
+                    <select
+                      className="post-select"
+                      value={newAppealType}
+                      onChange={(e) => setNewAppealType(e.target.value as ClientAppeal['type'])}
+                    >
+                      <option value="Звонок">Звонок</option>
+                      <option value="Заявка с сайта">Заявка с сайта</option>
+                      <option value="Мессенджер">Мессенджер</option>
+                      <option value="Визит">Визит</option>
+                    </select>
+                    <input
+                      type="text"
+                      className="flex-1"
+                      placeholder="Суть обращения..."
+                      value={newAppealText}
+                      onChange={(e) => setNewAppealText(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => {
+                        if (!newAppealText.trim()) return;
+                        const ap: ClientAppeal = {
+                          id: makeId('ap'),
+                          date: new Date().toISOString().slice(0, 16),
+                          type: newAppealType,
+                          direction: 'Входящее',
+                          comment: newAppealText.trim(),
+                          responsible: 'Администратор',
+                        };
+                        setEditing({
+                          ...editing,
+                          data: {
+                            ...editing.data,
+                            appeals: [ap, ...(editing.data.appeals ?? [])],
+                          },
+                        });
+                        setNewAppealText('');
+                      }}
+                    >
+                      + Добавить обращение
+                    </button>
+                  </div>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Дата</th>
+                        <th>Тип</th>
+                        <th>Направление</th>
+                        <th>Комментарий</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(editing.data.appeals ?? []).map((ap) => (
+                        <tr key={ap.id}>
+                          <td className="mono">{formatRuDateTime(ap.date)}</td>
+                          <td>{ap.type}</td>
+                          <td>{ap.direction}</td>
+                          <td>{ap.comment}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* TAB 6: СВЕРКА (ТОЛЬКО СУММЫ ЗН И ОТГРУЗОК, БЕЗ КАССЫ) */}
+              {cardTab === 'reconcile' && (
+                <div>
+                  <div className="filter-bar">
+                    <input
+                      type="date"
+                      className="date-input-sm"
+                      value={dateFrom}
+                      onChange={(e) => setDateFrom(e.target.value)}
+                    />
+                    <input
+                      type="date"
+                      className="date-input-sm"
+                      value={dateTo}
+                      onChange={(e) => setDateTo(e.target.value)}
+                    />
+                    <button type="button" className="btn-outline" onClick={() => window.print()}>
+                      Экспорт и печать
+                    </button>
+                  </div>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Дата</th>
+                        <th>Документ</th>
+                        <th>Тип</th>
+                        <th className="num">Сумма по документу</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {reconcileRows.map((r, idx) => (
+                        <tr key={idx}>
+                          <td className="mono">{formatRuDateTime(r.date)}</td>
+                          <td className="font-medium">{r.doc}</td>
+                          <td>{r.kind}</td>
+                          <td className="num mono font-medium">{formatMoney(r.amount)}</td>
+                        </tr>
+                      ))}
+                      {reconcileRows.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="empty-table-cell">
+                            Документов за выбранный период нет
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                  <div className="table-footer-bar">
+                    <span>Документов: {reconcileRows.length}</span>
+                    <strong className="mono">
+                      Итого начислено:{' '}
+                      {formatMoney(reconcileRows.reduce((s, r) => s + r.amount, 0))}
+                    </strong>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <span />
+              <div className="modal-footer-btns">
+                <button type="button" className="btn-outline" onClick={() => setEditing(null)}>
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={!editing.data.name.trim()}
+                  onClick={() => {
+                    onSaveClient(editing.data, editing.isNew);
+                    setEditing(null);
+                  }}
+                >
+                  Сохранить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {catModalOpen && (
+        <div className="modal-backdrop" onClick={() => setCatModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Новая категория контрагентов</h2>
+              <button type="button" className="modal-close" onClick={() => setCatModalOpen(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <label className="field-label">
+                Название категории
+                <input
+                  type="text"
+                  value={newCatName}
+                  placeholder="Например: Страховые компании"
+                  onChange={(e) => setNewCatName(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="modal-footer">
+              <span />
+              <div className="modal-footer-btns">
+                <button type="button" className="btn-outline" onClick={() => setCatModalOpen(false)}>
+                  Закрыть
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={!newCatName.trim()}
+                  onClick={() => {
+                    onAddCategory(newCatName.trim());
+                    setNewCatName('');
+                    setCatModalOpen(false);
+                  }}
+                >
+                  Сохранить
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

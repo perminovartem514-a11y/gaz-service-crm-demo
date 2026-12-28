@@ -72,3 +72,20 @@ export const MenuIcon: React.FC = () => (
     <path d="M4 6h16M4 12h16M4 18h16" />
   </svg>
 );
+
+export const SalesIcon: React.FC<{ active?: boolean }> = ({ active }) => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={active ? '#1d56d8' : 'currentColor'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M6 7h12l1.2 12.2a1.5 1.5 0 0 1-1.5 1.8H6.3a1.5 1.5 0 0 1-1.5-1.8L6 7z" />
+    <path d="M9 9V6a3 3 0 0 1 6 0v3" />
+  </svg>
+);
+
+export const TasksIcon: React.FC<{ active?: boolean }> = ({ active }) => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={active ? '#1d56d8' : 'currentColor'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="4" y="3.5" width="16" height="17" rx="2.5" />
+    <path d="M8 9l1.6 1.6L12.5 7.5" />
+    <path d="M14.5 9.5H17" />
+    <path d="M8 15l1.6 1.6 2.9-3.1" />
+    <path d="M14.5 15.5H17" />
+  </svg>
+);
