@@ -1,4 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { REQUIRED_FIELD_LABELS } from '../logic/settings';
+import { getTargetDeductionMap, checkNegativeStock } from '../logic/inventory';
+import { useConfirm } from './ConfirmDialog';
+import { useUnsavedChanges, FieldErrors } from './useUnsavedChanges';
+import { useDraftRemoval } from './useDraftRemoval';
 import {
   ClientRecord,
   CrmSettings,
@@ -41,7 +46,7 @@ interface WorkOrderModalProps {
   allWorkOrders?: WorkOrder[];
   settings: CrmSettings;
   onClose: () => void;
-  onSave: (order: WorkOrder) => void;
+  onSave: (order: WorkOrder) => void | boolean;
   onDelete?: (orderId: string) => void;
   onQuickCreateClient?: (client: ClientRecord) => void;
   onConfigureStatuses?: () => void;
@@ -157,6 +162,61 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
       .filter((w) => `${w.name} ${w.oem} ${w.category}`.toLowerCase().includes(q))
       .slice(0, 8);
   }, [warehouse, prodSearch]);
+
+    const removeWorkOrderItem = useDraftRemoval(draft, setDraft);
+
+    const { confirm: confirmPosting } = useConfirm();
+  const workOrderErrors: FieldErrors = {};
+  if (draft) {
+    const errs = validateDocumentRequiredFields('workOrder', draft as unknown as Record<string, unknown>, draft.status, settings);
+    errs.forEach((err, i) => {
+      const field = Object.keys(REQUIRED_FIELD_LABELS).find((k) => err.includes('«' + REQUIRED_FIELD_LABELS[k] + '»'));
+      workOrderErrors[field ?? (err.includes('Пробег') ? 'mileage' : 'other' + i)] = err;
+    });
+    if (!draft.number.trim()) workOrderErrors.number = 'Укажите номер заказ-наряда.';
+    const previous = allWorkOrders.find((w) => w.id === draft.id);
+    const prevDed = previous?.deductedItems ?? {};
+    const target = getTargetDeductionMap(draft);
+    const demand: Record<string, number> = {};
+    for (const [id, qty] of Object.entries(target)) {
+      const d = qty - (prevDed[id] ?? 0);
+      if (d > 0) demand[id] = d;
+    }
+    const stock = checkNegativeStock(warehouse, demand, Boolean(settings.allowNegativeStock));
+    if (!stock.ok) workOrderErrors.stock = stock.errors[0];
+  }
+  const guard = useUnsavedChanges({
+    id: 'work-order',
+    open: open && Boolean(initialOrder),
+    session: initialOrder?.id,
+    name: 'Заказ-наряд №' + (initialOrder?.number ?? ''),
+    value: draft,
+    errors: workOrderErrors,
+    save: async () => {
+      if (!draft) return false;
+      const previous = allWorkOrders.find((w) => w.id === draft.id);
+      const prevDed = previous?.deductedItems ?? {};
+      const target = getTargetDeductionMap(draft);
+      const deductions = Object.entries(target).filter(([id, qty]) => qty > (prevDed[id] ?? 0));
+      if (deductions.length > 0) {
+        const status = settings.statuses.find((s) => s.id === draft.status);
+        const list = deductions.map(([id, qty]) => {
+          const item = warehouse.find((w) => w.id === id);
+          return (item?.name ?? id) + ' — ' + (qty - (prevDed[id] ?? 0)) + ' ' + (item?.unit ?? 'шт');
+        });
+        const ok = await confirmPosting({
+          kind: 'action',
+          title: 'Списать товары по заказ-наряду №' + draft.number + '?',
+          description: 'Заказ-наряд будет сохранён в статусе «' + (status?.label ?? draft.status) + '». Со склада по партиям FIFO спишутся: ' + list.join('; ') + '.',
+          confirmLabel: 'Сохранить и списать',
+        });
+        if (!ok) return false;
+      }
+      return handleSave() !== false;
+    },
+    close: onClose,
+    onInvalid: () => setActiveTab(workOrderErrors.stock && Object.keys(workOrderErrors).length === 1 ? 'products' : 'client'),
+  });
 
   if (!open || !draft || !totals) return null;
 
@@ -408,11 +468,10 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
             : [],
         };
         onQuickCreateClient(newClient);
-        onSave({ ...draft, clientId: newClient.id });
-        return;
+        return onSave({ ...draft, clientId: newClient.id }) !== false;
       }
     }
-    onSave(draft);
+    return onSave(draft) !== false;
   };
 
   const warehouseProducts = draft.products.filter(
@@ -430,14 +489,14 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
   return (
     <>
-      <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
         <div className="wo-splus-modal" onClick={(e) => e.stopPropagation()}>
           {/* HEADER */}
           <div className="wo-splus-header">
             <div className="wo-splus-header-left">
               <h2 className="wo-splus-title">
                 Заказ-наряд №{' '}
-                <input
+                <input data-field="number"
                   type="text"
                   className="wo-number-inline-input"
                   value={draft.number}
@@ -507,6 +566,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
               <div className="orders-dropdown-wrap" ref={respRef}>
                 <button
                   type="button"
+                  data-field="responsible"
                   className="wo-resp-btn"
                   onClick={() => setRespMenuOpen((v) => !v)}
                 >
@@ -535,7 +595,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
               <button
                 type="button"
                 className="modal-close"
-                onClick={onClose}
+                onClick={guard.close}
                 aria-label="Закрыть заказ-наряд"
               >
                 ✕
@@ -609,7 +669,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
               <label className="wo-field-box">
                 <span>Пост</span>
-                <select
+                <select data-field="postId"
                   value={draft.postId}
                   onChange={(e) => updateDraft({ postId: Number(e.target.value) })}
                 >
@@ -810,7 +870,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 <div className="wo-client-grid-4">
                   <div className="wo-field-box wo-autocomplete-wrap">
                     <span>ФИО / Контрагент</span>
-                    <input
+                    <input data-field="clientName"
                       type="text"
                       placeholder="Начните вводить имя или выберите..."
                       value={draft.clientName}
@@ -849,7 +909,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
                   <label className="wo-field-box">
                     <span>Телефон</span>
-                    <input
+                    <input data-field="clientPhone"
                       type="tel"
                       placeholder="+7 (900) 000-00-00"
                       value={draft.clientPhone}
@@ -891,7 +951,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 <div className="wo-vehicle-grid-6">
                   <label className="wo-field-box wo-span-2">
                     <span>Марка и модель</span>
-                    <input
+                    <input data-field="vehicleModel"
                       type="text"
                       placeholder="ГАЗель Next / Валдай 33106"
                       value={draft.vehicleModel}
@@ -911,7 +971,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
                   <label className="wo-field-box">
                     <span>Гос. номер</span>
-                    <input
+                    <input data-field="vehiclePlate"
                       type="text"
                       placeholder="А341КМ52"
                       value={draft.vehiclePlate}
@@ -921,7 +981,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
                   <label className="wo-field-box">
                     <span>Пробег</span>
-                    <input
+                    <input data-field="mileage"
                       type="number"
                       min={0}
                       placeholder="120000"
@@ -964,7 +1024,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 {showAppealReason && (
                   <label className="wo-field-box" style={{ marginTop: 10 }}>
                     <span>Причина обращения</span>
-                    <input
+                    <input data-field="appealReason"
                       type="text"
                       placeholder="Со слов клиента..."
                       value={draft.appealReason ?? ''}
@@ -1200,7 +1260,12 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               type="button"
                               className="icon-action-btn danger"
                               title="Удалить услугу"
-                              onClick={() => removeServiceLine(s.id)}
+                              data-delete-action="WorkOrderModal" onClick={() => void removeWorkOrderItem({
+  title: "Удалить услугу «" + s.name + "» из заказ-наряда?",
+  name: s.name,
+  description: "Услуга будет удалена из заказ-наряда №" + draft.number + ", сумма и зарплата исполнителей будут пересчитаны после сохранения.",
+  remove: (cur) => cur ? { ...cur, services: cur.services.filter((x) => x.id !== s.id) } : cur,
+})}
                             >
                               ✕
                             </button>
@@ -1362,7 +1427,12 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               type="button"
                               className="icon-action-btn danger"
                               title="Удалить позицию"
-                              onClick={() => removeProductLine(p.id)}
+                              data-delete-action="WorkOrderModal" onClick={() => void removeWorkOrderItem({
+  title: "Удалить «" + p.name + "» из заказ-наряда?",
+  name: p.name,
+  description: "Позиция будет удалена из заказ-наряда №" + draft.number + ". Если товар уже списан, после сохранения он вернётся на склад.",
+  remove: (cur) => cur ? { ...cur, products: cur.products.filter((x) => x.id !== p.id) } : cur,
+})}
                             >
                               ✕
                             </button>
@@ -1450,7 +1520,12 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               type="button"
                               className="icon-action-btn danger"
                               title="Удалить позицию"
-                              onClick={() => removeProductLine(p.id)}
+                              data-delete-action="WorkOrderModal" onClick={() => void removeWorkOrderItem({
+  title: "Удалить «" + p.name + "» из заказ-наряда?",
+  name: p.name,
+  description: "Позиция будет удалена из заказ-наряда №" + draft.number + ". Если товар уже списан, после сохранения он вернётся на склад.",
+  remove: (cur) => cur ? { ...cur, products: cur.products.filter((x) => x.id !== p.id) } : cur,
+})}
                             >
                               ✕
                             </button>
@@ -1704,11 +1779,11 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               <button
                                 type="button"
                                 className="icon-action-btn danger"
-                                onClick={() =>
-                                  updateDraft({
-                                    recommendations: draft.recommendations.filter((x) => x.id !== r.id),
-                                  })
-                                }
+                                data-delete-action="WorkOrderModal" onClick={() => void removeWorkOrderItem({
+  title: "Удалить рекомендацию «" + (r.text || "без текста") + "»?",
+  name: r.text || "Рекомендация",
+  remove: (cur) => cur ? { ...cur, recommendations: cur.recommendations.filter((x) => x.id !== r.id) } : cur,
+})}
                               >
                                 ✕
                               </button>
@@ -1806,9 +1881,11 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               <button
                                 type="button"
                                 className="icon-action-btn danger"
-                                onClick={() =>
-                                  updateDraft({ tasks: draft.tasks.filter((x) => x.id !== t.id) })
-                                }
+                                data-delete-action="WorkOrderModal" onClick={() => void removeWorkOrderItem({
+  title: "Удалить задачу «" + (t.title || "без названия") + "»?",
+  name: t.title || "Задача",
+  remove: (cur) => cur ? { ...cur, tasks: cur.tasks.filter((x) => x.id !== t.id) } : cur,
+})}
                               >
                                 ✕
                               </button>
@@ -1834,29 +1911,19 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
           <div className="wo-splus-footer">
             {onDelete && initialOrder && (
               <div className="wo-footer-delete-wrap">
-                {!confirmDelete ? (
-                  <button
-                    type="button"
-                    className="wo-footer-del-btn"
-                    onClick={() => setConfirmDelete(true)}
-                  >
-                    Удалить
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="wo-footer-del-btn confirm"
-                    onClick={() => onDelete(draft.id)}
-                  >
-                    Точно удалить?
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="wo-footer-del-btn"
+                  onClick={() => onDelete(draft.id)}
+                >
+                  Удалить
+                </button>
               </div>
             )}
-            <button type="button" className="wo-footer-close-btn" onClick={onClose}>
+            <button type="button" className="wo-footer-close-btn" onClick={guard.close}>
               ЗАКРЫТЬ
             </button>
-            <button type="button" className="wo-footer-save-btn" onClick={handleSave}>
+            <button type="button" className="wo-footer-save-btn" disabled={!guard.canSave} onClick={() => void guard.save()}>
               СОХРАНИТЬ
             </button>
           </div>

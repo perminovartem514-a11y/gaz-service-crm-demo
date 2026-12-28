@@ -1,4 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useConfirm, countLabel } from './components/ConfirmDialog';
+import { restoreDeletedState } from './logic/undoDeletion';
+import { leaveAllForms } from './components/useUnsavedChanges';
 import {
   Booking,
   CalendarView,
@@ -26,6 +29,7 @@ import {
   formatDateISO,
   formatDayTitle,
   formatMin,
+  formatQty,
   formatMonthTitle,
   formatWeekTitle,
   getWeekStart,
@@ -177,7 +181,6 @@ export const App: React.FC = () => {
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
 
   // Toast notification
-  const [toast, setToast] = useState<string | null>(null);
 
   // Booking Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -194,6 +197,13 @@ export const App: React.FC = () => {
   const [settingsSection, setSettingsSection] = useState<SettingsLeftSection>('general');
   const [settingsStatusFocus, setSettingsStatusFocus] = useState<'booking' | 'orders' | null>(null);
   const [showCalendarTasks, setShowCalendarTasks] = useState(false);
+
+  const navigateTo = (tab: NavTab) => {
+    void leaveAllForms(() => {
+      setActiveTab(tab);
+      setMobileMenuOpen(false);
+    });
+  };
 
   const openSettings = (sec: SettingsLeftSection = 'general') => {
     setSettingsSection(sec);
@@ -225,11 +235,51 @@ export const App: React.FC = () => {
     saveStateToStorage(crm);
   }, [crm]);
 
+
+  const { ask, confirm, notify, registerUndoTracker, trackUndo } = useConfirm();
+  const crmRef = useRef(crm);
+  crmRef.current = crm;
+  const pendingUndo = useRef<{ before: CrmState; message: string } | null>(null);
+
+  const beginTrackedDeletion = (message = 'Удалено') => {
+    pendingUndo.current = { before: crmRef.current, message };
+    window.setTimeout(() => {
+      // If the action did not change data, do not attach undo to a later change.
+      if (pendingUndo.current && pendingUndo.current.before === crmRef.current) {
+        pendingUndo.current = null;
+      }
+    }, 1000);
+  };
+
+  useEffect(() => {
+    registerUndoTracker((label) => beginTrackedDeletion(label || 'Удалено'));
+    return () => registerUndoTracker(null);
+  }, [registerUndoTracker]);
+
+  useEffect(() => {
+    const pending = pendingUndo.current;
+    if (!pending || pending.before === crm) return;
+    pendingUndo.current = null;
+    const before = pending.before;
+    const after = crm;
+    notify(pending.message, {
+      tone: 'info',
+      duration: 6000,
+      undo: () => {
+        const restored = restoreDeletedState(before, after, crmRef.current);
+        if (!restored) {
+          notify('Не удалось отменить: после удаления эти данные уже изменились', { tone: 'error' });
+          return;
+        }
+        setCrm((current) => restoreDeletedState(before, after, current) ?? current);
+        notify('Удаление отменено, данные восстановлены');
+      },
+    });
+  }, [crm, notify]);
+
   const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    if (pendingUndo.current) return;
+    notify(msg);
   };
 
   const bookings = crm.bookings;
@@ -370,7 +420,7 @@ export const App: React.FC = () => {
     );
     if (!negCheck.ok) {
       showToast(negCheck.errors[0]);
-      return;
+      return false;
     }
 
     setCrm((prev) => {
@@ -491,11 +541,9 @@ export const App: React.FC = () => {
       }
 
       if (deltaRes.changes.length > 0) {
-        showToast(
-          `Наряд №${savedOrder.number} сохранён · склад обновлён (${deltaRes.changes.length} поз.)`
-        );
+        showToast('Сохранено: заказ-наряд №' + savedOrder.number + ' · склад обновлён (' + deltaRes.changes.length + ' поз.)');
       } else {
-        showToast(`Наряд №${savedOrder.number} сохранён`);
+        showToast('Сохранено: заказ-наряд №' + savedOrder.number)
       }
 
       const nextTasks = replaceOrderTasks(prev.tasks, savedOrder, savedOrder.tasks ?? []);
@@ -510,6 +558,7 @@ export const App: React.FC = () => {
     });
     setWoModalOpen(false);
     setEditingWorkOrder(null);
+    return true;
   };
 
   const handleDuplicateWorkOrder = (source: WorkOrder) => {
@@ -553,9 +602,32 @@ export const App: React.FC = () => {
       };
     });
     const st = getStatusMeta(activeStatuses, nextStatus);
-    showToast(`Статус изменён: ${st.shortLabel}`);
+    showToast('Сохранено: статус «' + st.label + '»');
   };
 
+
+  const requestChangeWorkOrderStatus = async (orderId: string, nextStatus: StatusId) => {
+    const order = crmRef.current.workOrders.find((w) => w.id === orderId);
+    if (!order || order.status === nextStatus) return;
+    const target = getTargetDeductionMap({ ...order, status: nextStatus });
+    const prev = order.deductedItems ?? {};
+    const deductions = Object.entries(target).filter(([id, qty]) => qty > (prev[id] ?? 0));
+    if (deductions.length > 0) {
+      const st = crmRef.current.settings.statuses.find((s) => s.id === nextStatus);
+      const list = deductions.map(([id, qty]) => {
+        const item = crmRef.current.warehouse.find((w) => w.id === id);
+        return (item?.name ?? id) + ' — ' + (qty - (prev[id] ?? 0)) + ' ' + (item?.unit ?? 'шт');
+      });
+      const ok = await confirm({
+        kind: 'action',
+        title: 'Перевести заказ-наряд №' + order.number + ' в статус «' + (st?.label ?? nextStatus) + '»?',
+        description: 'Со склада по партиям FIFO спишутся: ' + list.join('; ') + '. Статус связанной записи в календаре тоже изменится.',
+        confirmLabel: 'Изменить статус и списать',
+      });
+      if (!ok) return;
+    }
+    handleChangeWorkOrderStatus(orderId, nextStatus);
+  };
 
   const handleDeleteOrderStatus = (id: string, transferTo: string): string | null => {
     const list = crm.settings.statuses;
@@ -655,7 +727,7 @@ export const App: React.FC = () => {
       };
     });
     setModalOpen(false);
-    showToast(data.id ? 'Запись обновлена' : `Создана запись №${data.orderNumber}`);
+    showToast('Сохранено: запись №' + data.orderNumber + ' ' + data.vehicle);
   };
 
   const handleDeleteBooking = (id: string) => {
@@ -675,7 +747,7 @@ export const App: React.FC = () => {
         ? [item, ...prev.warehouse]
         : prev.warehouse.map((w) => (w.id === item.id ? item : w)),
     }));
-    showToast(isNew ? `Добавлен товар «${item.name}»` : `Товар «${item.name}» обновлён`);
+    showToast('Сохранено: товар «' + item.name + '»');
   };
 
   const handleDeleteWarehouseItem = (itemId: string) => {
@@ -728,7 +800,7 @@ export const App: React.FC = () => {
       };
       const baseLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
       const nextLots = addReceiptLot(baseLots, enriched, enriched.warehouse);
-      showToast('Оприходовано +' + enriched.qty + ' («' + enriched.itemName + '», FIFO-партия создана)');
+      showToast('Сохранено: поступление +' + enriched.qty + ' («' + enriched.itemName + '», FIFO-партия создана)');
       return {
         ...prev,
         warehouse: res.warehouse,
@@ -748,7 +820,7 @@ export const App: React.FC = () => {
     setCrm((prev) => {
       const res = applyMultiLineAdjustment(prev.warehouse, prev.adjustments, input);
       if (!res.adjustment) return prev;
-      showToast('Корректировка №' + (res.adjustment.number ?? '') + ' применена к остаткам');
+      showToast('Сохранено: корректировка №' + (res.adjustment.number ?? '') + ' применена к остаткам');
       return { ...prev, warehouse: res.warehouse, adjustments: res.adjustments };
     });
   };
@@ -762,7 +834,7 @@ export const App: React.FC = () => {
     setCrm((prev) => {
       const res = applyStockTransfer(prev.warehouse, prev.transfers ?? [], input);
       if (!res.transfer) return prev;
-      showToast('Перемещение №' + res.transfer.number + ' выполнено (' + input.fromWarehouse + ' → ' + input.toWarehouse + ')');
+      showToast('Сохранено: перемещение №' + res.transfer.number + ' (' + input.fromWarehouse + ' → ' + input.toWarehouse + ')');
       return { ...prev, warehouse: res.warehouse, transfers: res.transfers };
     });
   };
@@ -797,7 +869,7 @@ export const App: React.FC = () => {
           : prev.sales.map((s) => (s.id === saved.id ? saved : s)),
       };
     });
-    showToast(isNew ? 'Создана отгрузка ' + sale.number : 'Отгрузка ' + sale.number + ' обновлена');
+    showToast('Сохранено: продажа №' + sale.number);
   };
 
   const handleDeleteSale = (saleId: string) => {
@@ -821,7 +893,7 @@ export const App: React.FC = () => {
         ? [order, ...(prev.customerOrders ?? [])]
         : (prev.customerOrders ?? []).map((o) => (o.id === order.id ? order : o)),
     }));
-    showToast(isNew ? 'Создан заказ клиента ' + order.number : 'Заказ ' + order.number + ' обновлён');
+    showToast('Сохранено: заказ клиента №' + order.number);
   };
 
   const handleDeleteCustomerOrder = (orderId: string) => {
@@ -858,7 +930,7 @@ export const App: React.FC = () => {
         ),
       };
     });
-    showToast('Создана отгрузка по заказу ' + order.number + ', остатки списаны со склада');
+    showToast('Сохранено: отгрузка по заказу №' + order.number + ', остатки списаны со склада');
   };
 
   // Contractor handlers
@@ -869,7 +941,7 @@ export const App: React.FC = () => {
         ? [client, ...prev.clients]
         : prev.clients.map((c) => (c.id === client.id ? client : c)),
     }));
-    showToast(isNew ? 'Контрагент «' + client.name + '» добавлен' : 'Контрагент «' + client.name + '» обновлён');
+    showToast('Сохранено: контрагент «' + client.name + '»');
   };
 
   const handleDeleteClient = (clientId: string) => {
@@ -888,7 +960,7 @@ export const App: React.FC = () => {
         ? [member, ...prev.staff]
         : prev.staff.map((s) => (s.id === member.id ? member : s)),
     }));
-    showToast(isNew ? 'Сотрудник «' + member.name + '» добавлен' : 'Карточка сотрудника обновлена');
+    showToast('Сохранено: сотрудник «' + member.name + '»');
   };
 
   const handleDeleteStaff = (staffId: string) => {
@@ -912,7 +984,7 @@ export const App: React.FC = () => {
       ...prev,
       salaryAccruals: [accrual, ...(prev.salaryAccruals ?? [])],
     }));
-    showToast('Начисление добавлено');
+    showToast('Сохранено: начисление сотруднику «' + accrual.staffName + '»');
   };
 
   const handleAddPayout = (payout: SalaryPayout) => {
@@ -920,7 +992,7 @@ export const App: React.FC = () => {
       ...prev,
       salaryPayouts: [payout, ...(prev.salaryPayouts ?? [])],
     }));
-    showToast('Запись добавлена в реестр выплат');
+    showToast('Сохранено: выплата сотруднику «' + payout.staffName + '»');
   };
 
   const handleUpdateTimesheetCell = (
@@ -945,6 +1017,7 @@ export const App: React.FC = () => {
         timesheets: [...list, { staffId, month, days: { [day]: code } }],
       };
     });
+    showToast('Сохранено: табель сотрудника');
   };
 
   // Tasks handlers (bidirectionally synced with WorkOrders)
@@ -959,7 +1032,7 @@ export const App: React.FC = () => {
         workOrders: mirrorTasksIntoOrders(prev.workOrders, nextTasks),
       };
     });
-    showToast(isNew ? 'Задача добавлена' : 'Задача обновлена');
+    showToast('Сохранено: задача «' + task.title + '»');
   };
 
   const handleDeleteTask = (taskId: string) => {
@@ -976,6 +1049,7 @@ export const App: React.FC = () => {
 
   const handleUpdateTaskSettings = (next: TaskBoardSettings) => {
     setCrm((prev) => ({ ...prev, taskSettings: next }));
+    if (!pendingUndo.current) showToast('Сохранено: настройки задачника');
   };
 
   const handleCreateSupplierOrder = (item: WarehouseItem, qty: number, supplier: string) => {
@@ -997,7 +1071,7 @@ export const App: React.FC = () => {
         ...prev.supplierOrders,
       ],
     }));
-    showToast(`Создан заказ поставщику: ${item.name} (${qty} ${item.unit})`);
+    showToast('Сохранено: заказ поставщику — ' + item.name + ' (' + qty + ' ' + item.unit + ')');
   };
 
   const handleReceiveSupplierOrder = (orderId: string) => {
@@ -1011,7 +1085,7 @@ export const App: React.FC = () => {
         supplier: so.supplier,
         comment: `Приёмка по заказу поставщику`,
       });
-      showToast(`Принято на склад: ${so.itemName} (+${so.qty} ${so.unit})`);
+      showToast('Сохранено: принято на склад — ' + so.itemName + ' (+' + so.qty + ' ' + so.unit + ')');
       const baseLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
       const nextLots = rcpt.receipt ? addReceiptLot(baseLots, rcpt.receipt) : baseLots;
       return {
@@ -1034,7 +1108,7 @@ export const App: React.FC = () => {
         ? [svc, ...prev.services]
         : prev.services.map((s) => (s.id === svc.id ? svc : s)),
     }));
-    showToast(isNew ? `Добавлена услуга «${svc.name}»` : `Услуга «${svc.name}» сохранена`);
+    showToast('Сохранено: услуга «' + svc.name + '»');
   };
 
   const handleDeleteService = (serviceId: string) => {
@@ -1059,7 +1133,7 @@ export const App: React.FC = () => {
       ...prev,
       clients: [client, ...prev.clients],
     }));
-    showToast(`Клиент «${client.name}» добавлен`);
+    showToast('Сохранено: клиент «' + client.name + '»');
   };
 
   const handleResetDemo = () => {
@@ -1070,6 +1144,303 @@ export const App: React.FC = () => {
     setPostFilter(0);
     setStatusFilter('all');
     showToast('Демо-данные сброшены к эталонному набору');
+  };
+
+
+  // --- Confirmed deletions of main CRM entities ---
+  const runDeletion = (action: () => void, message = 'Удалено') => {
+    beginTrackedDeletion(message);
+    action();
+  };
+
+  const requestDeleteBooking = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const b = s.bookings.find((x) => x.id === id);
+    if (!b) return false;
+    const linked = s.workOrders.find((w) => w.id === b.workOrderId || w.bookingId === b.id);
+    const ok = await confirm({
+      title: 'Удалить запись «' + formatMin(b.startMin) + ' ' + b.vehicle + ' (' + b.plate + ')»?',
+      description: 'Запись клиента «' + b.client + '» исчезнет из календаря, время на посту освободится. ' +
+        (linked ? 'Связанный заказ-наряд №' + linked.number + ' останется без изменений.' : 'Связанного заказ-наряда у этой записи нет.'),
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteBooking(id));
+    return true;
+  };
+
+  const requestDeleteWorkOrder = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const w = s.workOrders.find((x) => x.id === id);
+    if (!w) return false;
+    const linkedBookings = s.bookings.filter((b) => b.workOrderId === id || b.id === w.bookingId).length;
+    const linkedTasks = s.tasks.filter((t) => t.workOrderId === id).length;
+    const ok = await confirm({
+      title: 'Удалить заказ-наряд №' + w.number + ' «' + (w.clientName || 'без клиента') + '»?',
+      description:
+        'Списанные запчасти вернутся на склад. ' +
+        (linkedBookings ? 'Связанная запись в календаре тоже будет удалена. ' : '') +
+        (linkedTasks ? countLabel(linkedTasks, ['задача', 'задачи', 'задач']) + ' останутся в задачнике. ' : '') +
+        'После исчезновения уведомления восстановить документ можно будет только из резервной копии.',
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteWorkOrder(id));
+    return true;
+  };
+
+  const warehouseUsage = (s: CrmState, id: string) => {
+    const orders = s.workOrders.filter((w) => w.products.some((p) => p.itemId === id)).length;
+    const sales = s.sales.filter((x) => x.lines.some((l) => l.itemId === id)).length;
+    const customerOrders = (s.customerOrders ?? []).filter((x) => x.lines.some((l) => l.itemId === id)).length;
+    const receipts = s.receipts.filter((x) => x.itemId === id).length;
+    const supplier = s.supplierOrders.filter((x) => x.itemId === id).length;
+    const adjustments = s.adjustments.filter((x) => x.itemId === id || (x.lines ?? []).some((l) => l.itemId === id)).length;
+    const transfers = (s.transfers ?? []).filter((x) => x.lines.some((l) => l.itemId === id)).length;
+    const lots = (s.stockLots ?? []).filter((l) => l.itemId === id && l.remainingQty > 0).length;
+    const services = s.services.filter((x) =>
+      (x.consumables ?? []).some((c) => c.itemId === id) || (x.linkedProducts ?? []).some((c) => c.itemId === id)
+    ).length;
+    return { orders, sales, customerOrders, receipts, supplier, adjustments, transfers, lots, services };
+  };
+
+  const requestDeleteWarehouseItem = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const item = s.warehouse.find((x) => x.id === id);
+    if (!item) return false;
+    const u = warehouseUsage(s, id);
+    const docs = u.orders + u.sales + u.customerOrders;
+    const ok = await confirm({
+      title: 'Удалить товар «' + item.name + '» в корзину?',
+      confirmLabel: 'В корзину',
+      description:
+        'Товар будет скрыт из списка склада, но его можно восстановить из корзины. ' +
+        (item.stockQty !== 0 || u.lots > 0
+          ? 'Остаток ' + formatQty(item.stockQty) + ' ' + item.unit + ' и партии FIFO (' + u.lots + ') сохранятся в архиве. '
+          : 'Остатка на складе нет. ') +
+        (docs ? 'В связанных документах (' + docs + ') товар останется. ' : '') +
+        (u.services ? 'Товар указан в услугах: ' + u.services + '.' : ''),
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteWarehouseItem(id), 'Удалено: товар «' + item.name + '» перемещён в корзину');
+    return true;
+  };
+
+  const requestPermanentDeleteWarehouseItem = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const item = s.warehouse.find((x) => x.id === id);
+    if (!item) return false;
+    const u = warehouseUsage(s, id);
+    const reasons: string[] = [];
+    if (item.stockQty !== 0) reasons.push('остаток ' + formatQty(item.stockQty) + ' ' + item.unit);
+    if (u.lots) reasons.push(countLabel(u.lots, ['партия FIFO', 'партии FIFO', 'партий FIFO']));
+    const docs = u.orders + u.sales + u.customerOrders + u.receipts + u.supplier + u.adjustments + u.transfers;
+    if (docs) reasons.push(countLabel(docs, ['связанный документ', 'связанных документа', 'связанных документов']));
+    if (u.services) reasons.push(countLabel(u.services, ['связанная услуга', 'связанные услуги', 'связанных услуг']));
+    if (reasons.length) {
+      await ask({
+        kind: 'blocked',
+        title: 'Нельзя удалить навсегда товар «' + item.name + '»',
+        description: 'У товара есть ' + reasons.join(', ') + '. Чтобы не потерять историю склада, оставьте товар в корзине или восстановите его.',
+      });
+      return false;
+    }
+    const ok = await confirm({
+      title: 'Удалить навсегда товар «' + item.name + '»?',
+      description: 'Товар не используется в документах, остатка нет. После закрытия уведомления удаление нельзя отменить.',
+    });
+    if (!ok) return false;
+    runDeletion(() => handlePermanentDeleteWarehouseItem(id));
+    return true;
+  };
+
+  const requestDeleteSale = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const sale = s.sales.find((x) => x.id === id);
+    if (!sale) return false;
+    const linked = (s.customerOrders ?? []).filter((o) => o.linkedSaleId === id);
+    const deducted = Object.values(sale.deductedItems ?? {}).reduce((a, b) => a + b, 0);
+    const ok = await confirm({
+      title: 'Удалить продажу №' + sale.number + (sale.clientName ? ' «' + sale.clientName + '»' : '') + '?',
+      description:
+        (deducted > 0 ? 'Списанные товары вернутся на склад. ' : 'Товары по этой продаже со склада не списывались. ') +
+        'Продажа перестанет учитываться в отчётах и зарплате.' +
+        (linked.length ? ' Заказ клиента ' + linked.map((o) => '№' + o.number).join(', ') + ' останется.' : ''),
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteSale(id));
+    return true;
+  };
+
+  const requestDeleteCustomerOrder = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const o = (s.customerOrders ?? []).find((x) => x.id === id);
+    if (!o) return false;
+    const ok = await confirm({
+      title: 'Удалить заказ клиента №' + o.number + (o.clientName ? ' «' + o.clientName + '»' : '') + '?',
+      description: 'Заказ и его строки будут удалены. ' +
+        (o.linkedSaleId ? 'Связанная продажа останется без изменений.' : 'Остатки на складе не изменятся.'),
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteCustomerOrder(id));
+    return true;
+  };
+
+  const requestDeleteClient = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const c = s.clients.find((x) => x.id === id);
+    if (!c) return false;
+    const orders = s.workOrders.filter((w) => w.clientId === id).length;
+    const sales = s.sales.filter((x) => x.clientId === id).length;
+    const co = (s.customerOrders ?? []).filter((x) => x.clientId === id).length;
+    const tasks = s.tasks.filter((t) => t.clientId === id).length;
+    const bookings = s.bookings.filter((b) => b.client === c.name && (!c.phone || b.phone === c.phone)).length;
+    const links: string[] = [];
+    if (orders) links.push(countLabel(orders, ['заказ-наряд', 'заказ-наряда', 'заказ-нарядов']));
+    if (sales) links.push(countLabel(sales, ['продажа', 'продажи', 'продаж']));
+    if (co) links.push(countLabel(co, ['заказ клиента', 'заказа клиента', 'заказов клиента']));
+    if (bookings) links.push(countLabel(bookings, ['запись в календаре', 'записи в календаре', 'записей в календаре']));
+    if (tasks) links.push(countLabel(tasks, ['задача', 'задачи', 'задач']));
+    if (links.length) {
+      await ask({
+        kind: 'blocked',
+        title: 'Нельзя удалить контрагента «' + c.name + '»',
+        description: 'С контрагентом связаны: ' + links.join(', ') + '. Удаление нарушит историю документов. Сначала удалите эти записи или перенесите их на другого контрагента.',
+      });
+      return false;
+    }
+    const nested = c.vehicles.length + (c.contracts ?? []).length + (c.appeals ?? []).length;
+    const ok = await confirm({
+      title: 'Удалить контрагента «' + c.name + '»?',
+      description: 'Документов у контрагента нет. ' +
+        (nested
+          ? 'Вместе с ним будут удалены автомобили (' + c.vehicles.length + '), договоры (' + (c.contracts ?? []).length + ') и обращения (' + (c.appeals ?? []).length + '). '
+          : '') +
+        'После закрытия уведомления удаление нельзя отменить.',
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteClient(id));
+    return true;
+  };
+
+  const requestDeleteStaff = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const member = s.staff.find((x) => x.id === id);
+    if (!member) return false;
+    const orders = s.workOrders.filter((w) =>
+      (w.responsibleIds ?? []).includes(id) || w.services.some((l) => l.executorId === id)
+    );
+    const tasks = s.tasks.filter((t) => t.assigneeId === id || t.responsibleId === id);
+    const accruals = (s.salaryAccruals ?? []).filter((a) => a.staffId === id).length;
+    const others = s.staff.filter((x) => x.id !== id && !x.deleted);
+    const hasLinks = orders.length > 0 || tasks.length > 0;
+    const res = await ask({
+      title: 'Удалить сотрудника «' + member.name + '»?',
+      confirmLabel: 'Удалить',
+      description:
+        'Сотрудник будет перенесён в архив удалённых, откуда его можно восстановить. ' +
+        (hasLinks
+          ? 'Связано: ' + countLabel(orders.length, ['заказ-наряд', 'заказ-наряда', 'заказ-нарядов']) + ', ' +
+            countLabel(tasks.length, ['задача', 'задачи', 'задач']) + '. Документы останутся. '
+          : 'Заказ-нарядов и задач у сотрудника нет. ') +
+        (accruals ? 'Начисления зарплаты (' + accruals + ') сохранятся.' : ''),
+      choice: hasLinks ? {
+        label: 'Что сделать со связанными заказами и задачами',
+        value: '__none__',
+        options: [
+          { value: '__none__', label: 'Снять назначение — «Не назначен»' },
+          { value: '__keep__', label: 'Оставить имя сотрудника в истории' },
+          ...others.map((o) => ({ value: o.id, label: 'Передать: ' + o.name })),
+        ],
+      } : undefined,
+    });
+    if (res.result !== 'confirm') return false;
+    runDeletion(() => {
+      handleDeleteStaff(id);
+      if (hasLinks && res.choice !== '__keep__') {
+        const target = others.find((o) => o.id === res.choice);
+        const nextId = target?.id ?? '';
+        const nextName = target?.name ?? 'Не назначен';
+        setCrm((prev) => {
+          const nextTasks = prev.tasks.map((t) => ({
+            ...t,
+            ...(t.assigneeId === id ? { assigneeId: nextId, assigneeName: nextName } : {}),
+            ...(t.responsibleId === id ? { responsibleId: nextId, responsibleName: nextName } : {}),
+          }));
+          const nextOrders = prev.workOrders.map((w) => ({
+            ...w,
+            ...(w.responsibleIds ? {
+              responsibleIds: Array.from(new Set(w.responsibleIds.flatMap((r) => (r === id ? (nextId ? [nextId] : []) : [r])))),
+            } : {}),
+            services: w.services.map((l) => (l.executorId === id ? { ...l, executorId: nextId, executorName: nextName } : l)),
+          }));
+          return { ...prev, tasks: nextTasks, workOrders: mirrorTasksIntoOrders(nextOrders, nextTasks) };
+        });
+      }
+    }, 'Удалено: сотрудник «' + member.name + '» перенесён в архив');
+    return true;
+  };
+
+  const requestDeleteTask = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const t = s.tasks.find((x) => x.id === id);
+    if (!t) return false;
+    const ok = await confirm({
+      title: 'Удалить задачу «' + t.title + '»?',
+      description: t.workOrderId
+        ? 'Задача исчезнет из задачника и из заказ-наряда №' + (t.workOrderNumber || '') + '. Сам заказ-наряд останется.'
+        : 'Задача исчезнет из задачника. Другие документы не изменятся.',
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteTask(id));
+    return true;
+  };
+
+  const requestDeleteService = async (id: string): Promise<boolean> => {
+    const s = crmRef.current;
+    const svc = s.services.find((x) => x.id === id);
+    if (!svc) return false;
+    const orders = s.workOrders.filter((w) => w.services.some((l) => l.serviceId === id)).length;
+    const linked = s.services.filter((x) => x.id !== id && (x.linkedServiceIds ?? []).includes(id)).length;
+    if (orders || linked) {
+      const others = s.services.filter((x) => x.id !== id);
+      const usage = [
+        orders ? countLabel(orders, ['заказ-наряд', 'заказ-наряда', 'заказ-нарядов']) : '',
+        linked ? countLabel(linked, ['связанная услуга', 'связанные услуги', 'связанных услуг']) : '',
+      ].filter(Boolean).join(', ');
+      if (!others.length) {
+        await ask({
+          kind: 'blocked',
+          title: 'Нельзя удалить услугу «' + svc.name + '»',
+          description: 'Услуга используется: ' + usage + '. Создайте другую услугу, чтобы перенести на неё связи.',
+        });
+        return false;
+      }
+      const res = await ask({
+        title: 'Удалить услугу «' + svc.name + '»?',
+        description: 'Услуга используется: ' + usage + '. Просто удалить её нельзя. Выберите услугу, на которую перенести связи: строки заказ-нарядов сохранят количество и цену, но получат название выбранной услуги.',
+        confirmLabel: 'Перенести и удалить',
+        choice: {
+          label: 'Перенести связи на услугу',
+          value: '',
+          required: true,
+          options: [{ value: '', label: 'Выберите услугу…' }, ...others.map((o) => ({ value: o.id, label: o.name }))],
+        },
+      });
+      if (res.result !== 'confirm' || !res.choice) return false;
+      runDeletion(() => {
+        setCrm((prev) => {
+          const merged = mergeServices(prev.services, prev.workOrders, id, res.choice);
+          return { ...prev, services: merged.services, workOrders: merged.workOrders };
+        });
+      });
+      return true;
+    }
+    const ok = await confirm({
+      title: 'Удалить услугу «' + svc.name + '»?',
+      description: 'Услуга не используется в заказ-нарядах. Она будет удалена из справочника. После закрытия уведомления удаление нельзя отменить.',
+    });
+    if (!ok) return false;
+    runDeletion(() => handleDeleteService(id));
+    return true;
   };
 
   // Drag & Drop handlers on Desktop Day Grid
@@ -1132,7 +1503,7 @@ export const App: React.FC = () => {
           >
             <MenuIcon />
           </button>
-          <div className="brand" onClick={() => setActiveTab('calendar')}>
+          <div className="brand" onClick={() => navigateTo('calendar')}>
             <span className="brand-badge">
               <TruckLogoIcon />
             </span>
@@ -1144,7 +1515,7 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 className={`topbar-link ${activeTab === item.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateTo(item.id)}
               >
                 {item.label}
               </button>
@@ -1209,8 +1580,7 @@ export const App: React.FC = () => {
                     type="button"
                     className={`drawer-item ${active ? 'active' : ''}`}
                     onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
+                      navigateTo(item.id);
                     }}
                   >
                     <Icon active={active} />
@@ -1244,7 +1614,7 @@ export const App: React.FC = () => {
                 key={item.id}
                 type="button"
                 className={`sidebar-item ${active ? 'active' : ''}`}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateTo(item.id)}
               >
                 <Icon active={active} />
                 <span>{item.label}</span>
@@ -1266,8 +1636,8 @@ export const App: React.FC = () => {
                 setWoModalOpen(true);
               }}
               onDuplicateWorkOrder={handleDuplicateWorkOrder}
-              onDeleteWorkOrder={handleDeleteWorkOrder}
-              onChangeWorkOrderStatus={handleChangeWorkOrderStatus}
+              onDeleteWorkOrder={requestDeleteWorkOrder}
+              onChangeWorkOrderStatus={requestChangeWorkOrderStatus}
               onOpenSettings={() => openSettings('orders')}
             />
           )}
@@ -1280,9 +1650,9 @@ export const App: React.FC = () => {
               warehouse={crm.warehouse}
               settings={crm.settings}
               onSaveSale={handleSaveSale}
-              onDeleteSale={handleDeleteSale}
+              onDeleteSale={requestDeleteSale}
               onSaveCustomerOrder={handleSaveCustomerOrder}
-              onDeleteCustomerOrder={handleDeleteCustomerOrder}
+              onDeleteCustomerOrder={requestDeleteCustomerOrder}
               onConvertOrderToSale={handleConvertOrderToSale}
             />
           )}
@@ -1307,6 +1677,7 @@ export const App: React.FC = () => {
                 );
                 if (!res.ok) return res.error;
                 setCrm((prev) => ({ ...prev, warehouseCategories: res.categories }));
+                showToast('Сохранено: категория «' + name.trim() + '»');
                 return null;
               }}
               onRenameCategory={(path, newName) => {
@@ -1325,6 +1696,7 @@ export const App: React.FC = () => {
                     category: res.itemCategories[i] ?? w.category,
                   })),
                 }));
+                showToast('Сохранено: категория «' + newName.trim() + '»');
                 return null;
               }}
               onDeleteCategory={(path) => {
@@ -1345,9 +1717,9 @@ export const App: React.FC = () => {
                 return null;
               }}
               onSaveItem={handleSaveWarehouseItem}
-              onDeleteItem={handleDeleteWarehouseItem}
+              onDeleteItem={requestDeleteWarehouseItem}
               onRestoreItem={handleRestoreWarehouseItem}
-              onPermanentDeleteItem={handlePermanentDeleteWarehouseItem}
+              onPermanentDeleteItem={requestPermanentDeleteWarehouseItem}
               onAddReceipt={handleAddReceipt}
               onAddMultiAdjustment={handleAddMultiAdjustment}
               onAddTransfer={handleAddTransfer}
@@ -1373,6 +1745,7 @@ export const App: React.FC = () => {
                 );
                 if (!res.ok) return res.error;
                 setCrm((prev) => ({ ...prev, serviceCategories: res.categories }));
+                showToast('Сохранено: категория «' + name.trim() + '»');
                 return null;
               }}
               onRenameCategory={(path, newName) => {
@@ -1391,6 +1764,7 @@ export const App: React.FC = () => {
                     category: res.itemCategories[i] ?? s.category,
                   })),
                 }));
+                showToast('Сохранено: категория «' + newName.trim() + '»');
                 return null;
               }}
               onDeleteCategory={(path) => {
@@ -1411,7 +1785,7 @@ export const App: React.FC = () => {
                 return null;
               }}
               onSaveService={handleSaveService}
-              onDeleteService={handleDeleteService}
+              onDeleteService={requestDeleteService}
               onMergeServices={handleMergeServices}
             />
           )}
@@ -1433,6 +1807,7 @@ export const App: React.FC = () => {
                 );
                 if (!res.ok) return res.error;
                 setCrm((prev) => ({ ...prev, contractorCategories: res.categories }));
+                showToast('Сохранено: категория «' + name.trim() + '»');
                 return null;
               }}
               onRenameCategory={(path, newName) => {
@@ -1451,6 +1826,7 @@ export const App: React.FC = () => {
                     category: res.itemCategories[i] ?? c.category,
                   })),
                 }));
+                showToast('Сохранено: категория «' + newName.trim() + '»');
                 return null;
               }}
               onDeleteCategory={(path) => {
@@ -1471,7 +1847,7 @@ export const App: React.FC = () => {
                 return null;
               }}
               onSaveClient={handleSaveClient}
-              onDeleteClient={handleDeleteClient}
+              onDeleteClient={requestDeleteClient}
               onCreateWorkOrderForClient={(c, v) =>
                 openNewWorkOrder({
                   clientId: c.id,
@@ -1498,7 +1874,7 @@ export const App: React.FC = () => {
               salaryPayouts={crm.salaryPayouts ?? []}
               timesheets={crm.timesheets ?? []}
               onSaveStaff={handleSaveStaff}
-              onDeleteStaff={handleDeleteStaff}
+              onDeleteStaff={requestDeleteStaff}
               onRestoreStaff={handleRestoreStaff}
               onAddAccrual={handleAddAccrual}
               onAddPayout={handleAddPayout}
@@ -1520,7 +1896,7 @@ export const App: React.FC = () => {
                 }
               }
               onSaveTask={handleSaveTask}
-              onDeleteTask={handleDeleteTask}
+              onDeleteTask={requestDeleteTask}
               onUpdateTaskSettings={handleUpdateTaskSettings}
               onOpenWorkOrder={(wo) => {
                 setEditingWorkOrder(wo);
@@ -2111,8 +2487,8 @@ export const App: React.FC = () => {
         initial={modalInitial}
         onClose={() => setModalOpen(false)}
         onSave={handleSaveBooking}
-        onDelete={handleDeleteBooking}
-        onOpenWorkOrder={openWorkOrderFromBooking}
+        onDelete={requestDeleteBooking}
+        onOpenWorkOrder={(b) => openWorkOrderFromBooking(crmRef.current.bookings.find((x) => x.id === b.id) ?? b)}
       />
 
       {/* Full Relational Work Order Modal */}
@@ -2130,7 +2506,7 @@ export const App: React.FC = () => {
           setEditingWorkOrder(null);
         }}
         onSave={handleSaveWorkOrder}
-        onDelete={handleDeleteWorkOrder}
+        onDelete={requestDeleteWorkOrder}
         onQuickCreateClient={handleAddClient}
         onConfigureStatuses={() => openStatusSettings('orders')}
       />
@@ -2141,6 +2517,7 @@ export const App: React.FC = () => {
         initialSection={settingsSection}
         initialStatusFocus={settingsStatusFocus}
         statusUsage={{ bookings: crm.bookings, workOrders: crm.workOrders }}
+        crmData={crm}
         onDeleteOrderStatus={handleDeleteOrderStatus}
         settings={crm.settings}
         clients={crm.clients}
@@ -2162,7 +2539,6 @@ export const App: React.FC = () => {
       />
 
       {/* Toast */}
-      {toast && <div className="toast no-print">{toast}</div>}
     </div>
   );
 };

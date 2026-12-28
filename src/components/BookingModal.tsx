@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
 import {
   Booking,
   POSTS,
@@ -56,6 +57,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [status, setStatus] = useState<StatusId>(initial.status ?? 'preliminary');
   const [notes, setNotes] = useState(initial.notes ?? '');
   const [formError, setFormError] = useState<string | null>(null);
+  const lastSaved = useRef<Booking | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -73,10 +75,26 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setNotes(initial.notes ?? '');
   }, [open, initial]);
 
+    const bookingErrors = {
+    date: !date && 'Укажите дату записи.',
+    time: (!startTime || !endTime) ? 'Укажите время начала и окончания.' : parseTimeToMin(endTime) <= parseTimeToMin(startTime) ? 'Время окончания должно быть позже начала.' : '',
+    client: !client.trim() && 'Укажите клиента.',
+    work: !work.trim() && 'Укажите причину обращения.',
+  };
+  const guard = useUnsavedChanges({
+    id: 'booking',
+    open,
+    session: (initial.id ?? 'new') + ':' + mode,
+    name: mode === 'create' ? 'Новая запись' : 'Запись №' + (initial.orderNumber ?? '') + ' ' + (initial.vehicle ?? ''),
+    value: { postId, date, startTime, endTime, vehicle, plate, client, phone, work, status, notes },
+    errors: bookingErrors,
+    save: () => handleSubmit(),
+    close: onClose,
+  });
+
   if (!open) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = (): boolean => {
     // Явная проверка вместо нативной HTML5-валидации: ошибка всегда видна в шапке.
     const missing: string[] = [];
     if (!date) missing.push('дату');
@@ -85,13 +103,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     if (!work.trim()) missing.push('причину обращения');
     if (missing.length > 0) {
       setFormError('Не сохранено: укажите ' + missing.join(', ') + '.');
-      return;
+      return false;
     }
     setFormError(null);
     const sMin = Math.max(8 * 60, Math.min(23 * 60, parseTimeToMin(startTime)));
     const eMin = Math.max(sMin + 30, Math.min(24 * 60, parseTimeToMin(endTime)));
     const post = posts.find((p) => p.id === postId) ?? posts[0] ?? POSTS[0];
-    onSave({
+    const saved = {
       id: initial.id,
       orderNumber: initial.orderNumber ?? String(Math.floor(40010 + Math.random() * 890)),
       workOrderId: initial.workOrderId,
@@ -107,11 +125,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       status,
       master: post.master,
       notes: notes.trim() || undefined,
-    });
+    };
+    onSave(saved);
+    lastSaved.current = saved.id ? { ...saved, id: saved.id } : null;
+    return true;
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="modal-header">
           <div>
@@ -122,7 +143,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </p>
             )}
           </div>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="Закрыть">
+          <button type="button" className="modal-close" onClick={guard.close} aria-label="Закрыть">
             ✕
           </button>
         </div>
@@ -133,7 +154,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               type="button"
               className="btn-success"
               style={{ width: '100%' }}
-              onClick={() => onOpenWorkOrder(initial as Booking)}
+              onClick={() => { lastSaved.current = null;
+              void guard.requestClose(() => onOpenWorkOrder(lastSaved.current ?? (initial as Booking))); }}
             >
               Открыть полный заказ-наряд (Клиент · Услуги · Товары · Склад) →
             </button>
@@ -146,7 +168,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="modal-form" noValidate>
+        <form onSubmit={(e) => { e.preventDefault(); void guard.save(); }} className="modal-form" noValidate>
           <div className="form-row">
             <label className="form-field">
               <span>Статус записи</span>
@@ -216,7 +238,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             </label>
             <label className="form-field">
               <span>Дата</span>
-              <input
+              <input data-field="date"
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
@@ -226,7 +248,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             <div className="form-field">
               <span>Время</span>
               <div className="time-range">
-                <input
+                <input data-field="time"
                   type="time"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
@@ -246,7 +268,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           <div className="form-grid-2">
             <label className="form-field">
               <span>Клиент</span>
-              <input
+              <input data-field="client"
                 type="text"
                 value={client}
                 onChange={(e) => setClient(e.target.value)}
@@ -267,7 +289,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
           <label className="form-field">
             <span>Причина обращения / работы</span>
-            <input
+            <input data-field="work"
               type="text"
               value={work}
               onChange={(e) => setWork(e.target.value)}
@@ -299,10 +321,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <span />
             )}
             <div className="modal-footer-right">
-              <button type="button" className="btn-outline" onClick={onClose}>
+              <button type="button" className="btn-outline" onClick={guard.close}>
                 Отмена
               </button>
-              <button type="submit" className="btn-primary">
+              <button type="submit" className="btn-primary" disabled={!guard.canSave}>
                 {mode === 'create' ? 'Создать запись' : 'Сохранить'}
               </button>
             </div>

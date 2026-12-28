@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { Tabs } from './Tabs';
 import {
   CrmSettings,
   Sale,
@@ -190,6 +192,74 @@ export const StaffTab: React.FC<StaffTabProps> = ({
     return new Date(y || 2026, m || 12, 0).getDate();
   }, [tsMonth]);
 
+    const guard = useUnsavedChanges({
+    id: 'staff',
+    open: Boolean(editing),
+    session: editing?.data.id,
+    name: editing ? (editing.isNew ? 'Новый сотрудник' : staff.find((s) => s.id === editing.data.id)?.name || editing.data.name || 'Сотрудник') : '',
+    value: editing?.data ?? null,
+    errors: editing ? {name: !editing.data.name.trim() && 'Укажите имя сотрудника.',} : {},
+    save: () => {
+      if (!editing) return false;
+      onSaveStaff(editing.data, editing.isNew);
+      setEditing(null);
+      return true;
+    },
+    close: () => setEditing(null),
+  });
+
+    const accGuard = useUnsavedChanges({
+    id: 'staff-accrual',
+    open: accrualModal,
+    name: 'Новое начисление',
+    value: { accStaffId, accAmount, accComment },
+    errors: {staff: !activeStaff.some((s) => s.id === accStaffId) && 'Выберите сотрудника.', amount: (!accAmount.trim() || !Number.isFinite(Number(accAmount)) || Number(accAmount) <= 0) && 'Укажите сумму больше 0.',},
+    save: () => {
+const st = activeStaff.find((s) => s.id === accStaffId);
+if (st) {
+                      onAddAccrual({
+                        id: makeId('sa'),
+                        date: new Date().toISOString().slice(0, 16),
+                        staffId: st.id,
+                        staffName: st.name,
+                        amount: Number(accAmount) || 0,
+                        comment: accComment.trim() || 'Ручное начисление',
+                      });
+                    }
+setAccrualModal(false);
+      return true;
+    },
+    close: () => setAccrualModal(false),
+  });
+
+    const payGuard = useUnsavedChanges({
+    id: 'staff-payout',
+    open: payoutModal,
+    name: 'Запись в реестр выплат',
+    value: { payStaffId, payType, payAmount, payComment },
+    errors: {staff: !activeStaff.some((s) => s.id === payStaffId) && 'Выберите сотрудника.', amount: (!payAmount.trim() || !Number.isFinite(Number(payAmount)) || Number(payAmount) <= 0) && 'Укажите сумму больше 0.',},
+    save: () => {
+const st = activeStaff.find((s) => s.id === payStaffId);
+if (st) {
+                      onAddPayout({
+                        id: makeId('sp'),
+                        number: 'В-' + (101 + salaryPayouts.length),
+                        createdAt: new Date().toISOString().slice(0, 16),
+                        docDate: new Date().toISOString().slice(0, 10),
+                        type: payType,
+                        staffId: st.id,
+                        staffName: st.name,
+                        article: 'Зарплата (' + payType.toLowerCase() + ')',
+                        amount: Number(payAmount) || 0,
+                        comment: payComment.trim() || 'Реестр начислений',
+                      });
+                    }
+setPayoutModal(false);
+      return true;
+    },
+    close: () => setPayoutModal(false),
+  });
+
   return (
     <div className="tab-page">
       <div className="tab-page-header">
@@ -231,26 +301,19 @@ export const StaffTab: React.FC<StaffTabProps> = ({
       </div>
 
       {/* 5 Splus Staff Tabs */}
-      <div className="subtabs-bar scrollable-subtabs">
-        {(
-          [
-            { id: 'staff', label: 'Сотрудники (' + activeStaff.length + ')' },
-            { id: 'accruals', label: 'Начисления зарплаты (' + allAccruals.length + ')' },
-            { id: 'payouts', label: 'Выплаты зарплаты (' + salaryPayouts.length + ')' },
-            { id: 'deleted', label: 'Удаленные (' + deletedStaff.length + ')' },
-            { id: 'timesheet', label: 'Табель' },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={'subtab-btn ' + (subTab === t.id ? 'active' : '')}
-            onClick={() => setSubTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs<StaffSubTab>
+        ariaLabel="Разделы сотрудников"
+        className="crm-tabs-section"
+        value={subTab}
+        onChange={setSubTab}
+        items={[
+          { id: 'staff', label: 'Сотрудники', count: activeStaff.length },
+          { id: 'accruals', label: 'Начисления зарплаты', count: allAccruals.length },
+          { id: 'payouts', label: 'Выплаты зарплаты', count: salaryPayouts.length },
+          { id: 'deleted', label: 'Удаленные', count: deletedStaff.length },
+          { id: 'timesheet', label: 'Табель' },
+        ]}
+      />
 
       {/* TAB 1: СОТРУДНИКИ */}
       {subTab === 'staff' && (
@@ -611,43 +674,36 @@ export const StaffTab: React.FC<StaffTabProps> = ({
 
       {/* Full 4-tab Splus Employee Card Modal */}
       {editing && (
-        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+        <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
           <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>
                 {editing.isNew ? 'Новый сотрудник' : 'Сотрудник: ' + editing.data.name}
               </h2>
-              <button type="button" className="modal-close" onClick={() => setEditing(null)}>
+              <button type="button" className="modal-close" onClick={guard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
-              <div className="subtabs-bar compact-subtabs">
-                {(
-                  [
-                    { id: 'main', label: 'Основная' },
-                    { id: 'passport', label: 'Паспорт' },
-                    { id: 'salary', label: 'Зарплата' },
-                    { id: 'reconcile', label: 'Сверка' },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={'subtab-btn ' + (empTab === t.id ? 'active' : '')}
-                    onClick={() => setEmpTab(t.id)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
+              <Tabs<EmpCardTab>
+                ariaLabel="Разделы карточки сотрудника"
+                className="crm-tabs-compact"
+                value={empTab}
+                onChange={setEmpTab}
+                items={[
+                  { id: 'main', label: 'Основная' },
+                  { id: 'passport', label: 'Паспорт' },
+                  { id: 'salary', label: 'Зарплата' },
+                  { id: 'reconcile', label: 'Сверка' },
+                ]}
+              />
 
               {empTab === 'main' && (
                 <div>
                   <div className="form-grid-3">
                     <label className="field-label">
                       ФИО
-                      <input
+                      <input data-field="name"
                         type="text"
                         value={editing.data.name}
                         onChange={(e) =>
@@ -1122,17 +1178,15 @@ export const StaffTab: React.FC<StaffTabProps> = ({
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setEditing(null)}>
+                <button type="button" className="btn-outline" onClick={guard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!editing.data.name.trim()}
-                  onClick={() => {
-                    onSaveStaff(editing.data, editing.isNew);
-                    setEditing(null);
-                  }}
+                  disabled={!guard.canSave}
+                  onClick={() => void guard.save()}
+                  data-save-action="true"
                 >
                   Сохранить
                 </button>
@@ -1144,18 +1198,18 @@ export const StaffTab: React.FC<StaffTabProps> = ({
 
       {/* Add Accrual Modal */}
       {accrualModal && (
-        <div className="modal-backdrop" onClick={() => setAccrualModal(false)}>
+        <div className="modal-backdrop" {...accGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) accGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новое начисление зарплаты</h2>
-              <button type="button" className="modal-close" onClick={() => setAccrualModal(false)}>
+              <button type="button" className="modal-close" onClick={accGuard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Сотрудник
-                <select value={accStaffId} onChange={(e) => setAccStaffId(e.target.value)}>
+                <select data-field="staff" value={accStaffId} onChange={(e) => setAccStaffId(e.target.value)}>
                   {activeStaff.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -1165,7 +1219,7 @@ export const StaffTab: React.FC<StaffTabProps> = ({
               </label>
               <label className="field-label">
                 Сумма (₽)
-                <input type="number" value={accAmount} onChange={(e) => setAccAmount(e.target.value)} />
+                <input data-field="amount" type="number" value={accAmount} onChange={(e) => setAccAmount(e.target.value)} />
               </label>
               <label className="field-label">
                 Комментарий
@@ -1175,26 +1229,13 @@ export const StaffTab: React.FC<StaffTabProps> = ({
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setAccrualModal(false)}>
+                <button type="button" className="btn-outline" onClick={accGuard.close}>
                   Закрыть
                 </button>
-                <button
+                <button disabled={!accGuard.canSave}
                   type="button"
                   className="btn-primary"
-                  onClick={() => {
-                    const st = activeStaff.find((s) => s.id === accStaffId);
-                    if (st) {
-                      onAddAccrual({
-                        id: makeId('sa'),
-                        date: new Date().toISOString().slice(0, 16),
-                        staffId: st.id,
-                        staffName: st.name,
-                        amount: Number(accAmount) || 0,
-                        comment: accComment.trim() || 'Ручное начисление',
-                      });
-                    }
-                    setAccrualModal(false);
-                  }}
+                  onClick={() => void accGuard.save()}
                 >
                   Сохранить
                 </button>
@@ -1206,18 +1247,18 @@ export const StaffTab: React.FC<StaffTabProps> = ({
 
       {/* Add Payout Registry Modal (NO cashbox) */}
       {payoutModal && (
-        <div className="modal-backdrop" onClick={() => setPayoutModal(false)}>
+        <div className="modal-backdrop" {...payGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) payGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Запись в реестр выплат</h2>
-              <button type="button" className="modal-close" onClick={() => setPayoutModal(false)}>
+              <button type="button" className="modal-close" onClick={payGuard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Сотрудник
-                <select value={payStaffId} onChange={(e) => setPayStaffId(e.target.value)}>
+                <select data-field="staff" value={payStaffId} onChange={(e) => setPayStaffId(e.target.value)}>
                   {activeStaff.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -1239,7 +1280,7 @@ export const StaffTab: React.FC<StaffTabProps> = ({
                 </label>
                 <label className="field-label">
                   Сумма (₽)
-                  <input type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+                  <input data-field="amount" type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
                 </label>
               </div>
               <label className="field-label">
@@ -1250,30 +1291,13 @@ export const StaffTab: React.FC<StaffTabProps> = ({
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setPayoutModal(false)}>
+                <button type="button" className="btn-outline" onClick={payGuard.close}>
                   Закрыть
                 </button>
-                <button
+                <button disabled={!payGuard.canSave}
                   type="button"
                   className="btn-primary"
-                  onClick={() => {
-                    const st = activeStaff.find((s) => s.id === payStaffId);
-                    if (st) {
-                      onAddPayout({
-                        id: makeId('sp'),
-                        number: 'В-' + (101 + salaryPayouts.length),
-                        createdAt: new Date().toISOString().slice(0, 16),
-                        docDate: new Date().toISOString().slice(0, 10),
-                        type: payType,
-                        staffId: st.id,
-                        staffName: st.name,
-                        article: 'Зарплата (' + payType.toLowerCase() + ')',
-                        amount: Number(payAmount) || 0,
-                        comment: payComment.trim() || 'Реестр начислений',
-                      });
-                    }
-                    setPayoutModal(false);
-                  }}
+                  onClick={() => void payGuard.save()}
                 >
                   Сохранить
                 </button>

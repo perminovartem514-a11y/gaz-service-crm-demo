@@ -59,7 +59,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [columnsMenuOpen, setColumnsMenuOpen] = useState(false);
   const [rowMenuId, setRowMenuId] = useState<string | null>(null);
-  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<WorkOrder | null>(null);
 
   // Sorting & pagination
   const [sortCol, setSortCol] = useState<OrderColumnKey>('number');
@@ -602,7 +601,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
                                   className="danger"
                                   onClick={() => {
                                     setRowMenuId(null);
-                                    setConfirmDeleteOrder(wo);
+                                    onDeleteWorkOrder(wo.id);
                                   }}
                                 >
                                   ✕ Удалить
@@ -769,38 +768,6 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
         </div>
       )}
 
-      {/* Delete confirmation dialog */}
-      {confirmDeleteOrder && (
-        <div className="modal-backdrop" onClick={() => setConfirmDeleteOrder(null)}>
-          <div className="confirm-dialog" onClick={(e) => e.stopPropagation()}>
-            <h3>Удалить заказ-наряд № {confirmDeleteOrder.number}?</h3>
-            <p className="td-muted">
-              Заказ-наряд ({confirmDeleteOrder.clientName || 'без клиента'}) и связанная запись в
-              календаре будут удалены, а списанные со склада запчасти вернутся на остаток.
-            </p>
-            <div className="confirm-dialog-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setConfirmDeleteOrder(null)}
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                className="btn-danger"
-                onClick={() => {
-                  const id = confirmDeleteOrder.id;
-                  setConfirmDeleteOrder(null);
-                  onDeleteWorkOrder(id);
-                }}
-              >
-                Удалить
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

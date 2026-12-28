@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { useConfirm } from './ConfirmDialog';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { useDraftRemoval } from './useDraftRemoval';
 import {
   CUSTOMER_ORDER_STATUS_LABELS,
   ClientRecord,
@@ -163,6 +166,66 @@ export const SalesTab: React.FC<SalesTabProps> = ({
       data: { ...editingOrder.data, lines: [...editingOrder.data.lines, line] },
     });
   };
+
+    const removeSaleLine = useDraftRemoval(editingSale, setEditingSale);
+  const removeOrderLine = useDraftRemoval(editingOrder, setEditingOrder);
+
+    const { confirm: confirmPosting } = useConfirm();
+  const lineError = (lines: SaleLine[]): string => {
+    if (lines.length === 0) return 'Добавьте хотя бы один товар.';
+    if (lines.some((l) => !Number.isFinite(l.qty) || l.qty <= 0)) return 'Количество каждого товара должно быть больше 0.';
+    if (lines.some((l) => !Number.isFinite(l.price) || l.price < 0)) return 'Цена товара не может быть отрицательной.';
+    if (lines.some((l) => !Number.isFinite(l.discountPct) || l.discountPct < 0 || l.discountPct > 100)) return 'Скидка должна быть от 0 до 100%.';
+    return '';
+  };
+  const saleGuard = useUnsavedChanges({
+    id: 'sale',
+    open: Boolean(editingSale),
+    session: editingSale?.data.id,
+    name: editingSale ? (editingSale.isNew ? 'Новая продажа' : 'Продажа №' + editingSale.data.number) : 'Продажа',
+    value: editingSale?.data ?? null,
+    errors: editingSale ? {
+      lines: lineError(editingSale.data.lines),
+      discount: (!Number.isFinite(editingSale.data.discountPct) || editingSale.data.discountPct < 0 || editingSale.data.discountPct > 100) && 'Скидка должна быть от 0 до 100%.',
+    } : {},
+    save: async () => {
+      if (!editingSale) return false;
+      const sale = editingSale.data;
+      const previous = sales.find((s) => s.id === sale.id);
+      const changedLines = !previous || JSON.stringify(previous.lines.map((l) => [l.itemId, l.qty])) !== JSON.stringify(sale.lines.map((l) => [l.itemId, l.qty]));
+      if (sale.status === 'shipped' && (previous?.status !== 'shipped' || changedLines)) {
+        const ok = await confirmPosting({
+          kind: 'action',
+          title: 'Провести отгрузку продажи №' + sale.number + '?',
+          description: 'Товары из продажи (' + sale.lines.length + ' поз.) будут списаны со склада по партиям FIFO. Продажа попадёт в отчёты.',
+          confirmLabel: 'Провести отгрузку',
+        });
+        if (!ok) return false;
+      }
+      onSaveSale(sale, editingSale.isNew);
+      setEditingSale(null);
+      return true;
+    },
+    close: () => setEditingSale(null),
+  });
+  const orderGuard = useUnsavedChanges({
+    id: 'customer-order',
+    open: Boolean(editingOrder),
+    session: editingOrder?.data.id,
+    name: editingOrder ? (editingOrder.isNew ? 'Новый заказ клиента' : 'Заказ клиента №' + editingOrder.data.number) : 'Заказ клиента',
+    value: editingOrder?.data ?? null,
+    errors: editingOrder ? {
+      client: !editingOrder.data.clientId && !editingOrder.data.clientName.trim() && 'Выберите контрагента.',
+      lines: lineError(editingOrder.data.lines),
+    } : {},
+    save: () => {
+      if (!editingOrder) return false;
+      onSaveCustomerOrder(editingOrder.data, editingOrder.isNew);
+      setEditingOrder(null);
+      return true;
+    },
+    close: () => setEditingOrder(null),
+  });
 
   return (
     <div className="tab-page">
@@ -433,7 +496,15 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                           type="button"
                           className="btn-xs-outline"
                           title="Создать отгрузку и списать со склада"
-                          onClick={() => onConvertOrderToSale(o)}
+                          onClick={async () => {
+  const ok = await confirmPosting({
+    kind: 'action',
+    title: 'Отгрузить заказ клиента №' + o.number + '?',
+    description: 'Будет создана продажа, а товары заказа (' + o.lines.length + ' поз.) спишутся со склада по партиям FIFO. Заказ получит статус «Отгружено».',
+    confirmLabel: 'Отгрузить',
+  });
+  if (ok) onConvertOrderToSale(o);
+}}
                         >
                           Отгрузить
                         </button>
@@ -480,13 +551,13 @@ export const SalesTab: React.FC<SalesTabProps> = ({
       )}
 
       {editingSale && (
-        <div className="modal-backdrop" onClick={() => setEditingSale(null)}>
+        <div className="modal-backdrop" {...saleGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) saleGuard.close(); }}>
           <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>
                 {(editingSale.isNew ? 'Новая отгрузка ' : 'Отгрузка ') + editingSale.data.number}
               </h2>
-              <button type="button" className="modal-close" onClick={() => setEditingSale(null)}>
+              <button type="button" className="modal-close" onClick={saleGuard.close}>
                 ✕
               </button>
             </div>
@@ -549,7 +620,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 </label>
               </div>
 
-              <div className="inline-add-row">
+              <div className="inline-add-row" data-field="lines">
                 <select
                   className="post-select flex-1"
                   value={partPickId || activeWarehouse[0]?.id || ''}
@@ -650,15 +721,12 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                           <button
                             type="button"
                             className="icon-btn-sm danger"
-                            onClick={() =>
-                              setEditingSale({
-                                ...editingSale,
-                                data: {
-                                  ...editingSale.data,
-                                  lines: editingSale.data.lines.filter((l) => l.id !== line.id),
-                                },
-                              })
-                            }
+                            data-delete-action="SalesTab" onClick={() => void removeSaleLine({
+  title: "Удалить «" + line.name + "» из продажи?",
+  name: line.name,
+  description: "Позиция исчезнет из продажи, сумма будет пересчитана. Остаток на складе изменится только после сохранения продажи.",
+  remove: (cur) => cur ? { ...cur, data: { ...cur.data, lines: cur.data.lines.filter((x) => x.id !== line.id) } } : cur,
+})}
                           >
                             ✕
                           </button>
@@ -679,7 +747,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
               <div className="form-grid-2">
                 <label className="field-label">
                   Общая скидка на отгрузку (%)
-                  <input
+                  <input data-field="discount"
                     type="number"
                     min={0}
                     max={100}
@@ -712,17 +780,10 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 Итого: <strong className="mono">{formatMoney(calcSaleTotals(editingSale.data).total)}</strong>
               </div>
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setEditingSale(null)}>
+                <button type="button" className="btn-outline" onClick={saleGuard.close}>
                   Закрыть
                 </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => {
-                    onSaveSale(editingSale.data, editingSale.isNew);
-                    setEditingSale(null);
-                  }}
-                >
+                <button type="button" className="btn-primary" disabled={!saleGuard.canSave} onClick={() => void saleGuard.save()}>
                   Сохранить
                 </button>
               </div>
@@ -732,13 +793,13 @@ export const SalesTab: React.FC<SalesTabProps> = ({
       )}
 
       {editingOrder && (
-        <div className="modal-backdrop" onClick={() => setEditingOrder(null)}>
+        <div className="modal-backdrop" {...orderGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) orderGuard.close(); }}>
           <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>
                 {(editingOrder.isNew ? 'Новый заказ клиента ' : 'Заказ клиента ') + editingOrder.data.number}
               </h2>
-              <button type="button" className="modal-close" onClick={() => setEditingOrder(null)}>
+              <button type="button" className="modal-close" onClick={orderGuard.close}>
                 ✕
               </button>
             </div>
@@ -746,7 +807,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
               <div className="form-grid-3">
                 <label className="field-label">
                   Контрагент
-                  <select
+                  <select data-field="client"
                     value={editingOrder.data.clientId ?? ''}
                     onChange={(e) => {
                       const c = clients.find((x) => x.id === e.target.value);
@@ -833,7 +894,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 </label>
               </div>
 
-              <div className="inline-add-row">
+              <div className="inline-add-row" data-field="lines">
                 <select
                   className="post-select flex-1"
                   value={partPickId || activeWarehouse[0]?.id || ''}
@@ -892,15 +953,11 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                           <button
                             type="button"
                             className="icon-btn-sm danger"
-                            onClick={() =>
-                              setEditingOrder({
-                                ...editingOrder,
-                                data: {
-                                  ...editingOrder.data,
-                                  lines: editingOrder.data.lines.filter((x) => x.id !== l.id),
-                                },
-                              })
-                            }
+                            data-delete-action="SalesTab" onClick={() => void removeOrderLine({
+  title: "Удалить «" + l.name + "» из заказа клиента?",
+  name: l.name,
+  remove: (cur) => cur ? { ...cur, data: { ...cur.data, lines: cur.data.lines.filter((x) => x.id !== l.id) } } : cur,
+})}
                           >
                             ✕
                           </button>
@@ -916,17 +973,10 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 Итого: <strong className="mono">{formatMoney(calcSaleTotals(editingOrder.data).total)}</strong>
               </div>
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setEditingOrder(null)}>
+                <button type="button" className="btn-outline" onClick={orderGuard.close}>
                   Закрыть
                 </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => {
-                    onSaveCustomerOrder(editingOrder.data, editingOrder.isNew);
-                    setEditingOrder(null);
-                  }}
-                >
+                <button type="button" className="btn-primary" disabled={!orderGuard.canSave} onClick={() => void orderGuard.save()}>
                   Сохранить
                 </button>
               </div>

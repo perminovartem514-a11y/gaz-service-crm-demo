@@ -1,4 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { useConfirm } from './ConfirmDialog';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { useDraftRemoval } from './useDraftRemoval';
 import {
   CrmSettings,
   ServiceItem,
@@ -85,19 +88,38 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
     }
   }, [open, service, warehouse, allServices]);
 
+    const removeServiceItem = useDraftRemoval(draft, setDraft);
+
+    const serviceErrors = {
+    name: Boolean(draft && !draft.name.trim()) && 'Укажите название услуги.',
+    price: Boolean(draft && (!Number.isFinite(draft.price) || draft.price < 0)) && 'Цена должна быть числом не меньше 0.',
+  };
+  const guard = useUnsavedChanges({
+    id: 'service-item',
+    open: open && Boolean(service),
+    session: service?.id,
+    name: isNew ? 'Новая услуга' : (service?.name ?? 'Услуга'),
+    value: draft,
+    errors: serviceErrors,
+    save: () => handleSubmit(),
+    close: onClose,
+    onInvalid: () => setActiveTab(serviceErrors.name ? 'main' : 'price'),
+  });
+
+    const { confirm: confirmMerge, trackUndo: trackMergeUndo } = useConfirm();
+
   if (!open || !draft) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = (): boolean => {
     if (!draft.name.trim()) {
       setActiveTab('main');
       setFormError('Не сохранено: укажите название услуги (вкладка «Основная»).');
-      return;
+      return false;
     }
     if (!Number.isFinite(draft.price) || draft.price < 0) {
       setActiveTab('price');
       setFormError('Не сохранено: цена услуги должна быть числом не меньше 0 (вкладка «Цена»).');
-      return;
+      return false;
     }
     setFormError(null);
     onSave({
@@ -111,6 +133,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
           ? clampPct(draft.salaryValue)
           : roundMoney(clampNonNegative(draft.salaryValue)),
     });
+    return true;
   };
 
   const salaryPreview =
@@ -121,7 +144,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
   const otherServices = allServices.filter((s) => s.id !== draft.id);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
       <div
         className="modal-card svc-modal"
         onClick={(e) => e.stopPropagation()}
@@ -131,7 +154,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
       >
         <div className="modal-header">
           <h2>{isNew ? 'Новая услуга' : draft.name}</h2>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="Закрыть">
+          <button type="button" className="modal-close" onClick={guard.close} aria-label="Закрыть">
             ✕
           </button>
         </div>
@@ -142,7 +165,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="svc-form" noValidate>
+        <form onSubmit={(e) => { e.preventDefault(); void guard.save(); }} className="svc-form" noValidate>
           <div className="svc-layout">
             {/* Left vertical 8-tab sidebar */}
             <aside className="svc-sidebar" role="tablist">
@@ -185,7 +208,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                     </label>
                     <label className="form-field">
                       <span>Название услуги *</span>
-                      <input
+                      <input data-field="name"
                         type="text"
                         required
                         value={draft.name}
@@ -235,7 +258,7 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                     <div className="form-grid-2">
                       <label className="form-field">
                         <span>Базовая цена, ₽</span>
-                        <input
+                        <input data-field="price"
                           type="number"
                           step="any"
                           min={0}
@@ -514,14 +537,12 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                             <button
                               type="button"
                               className="icon-danger-btn"
-                              onClick={() =>
-                                setDraft({
-                                  ...draft,
-                                  consumables: draft.consumables.filter(
-                                    (c) => c.itemId !== ref.itemId
-                                  ),
-                                })
-                              }
+                              data-delete-action="ServiceItemModal" onClick={() => void removeServiceItem({
+  title: "Удалить расходник «" + (wh?.name ?? ref.itemId) + "»?",
+  name: wh?.name ?? ref.itemId,
+  description: "Расходник больше не будет автоматически добавляться в заказ-наряды вместе с услугой «" + draft.name + "». Сам товар останется на складе.",
+  remove: (cur) => cur ? { ...cur, consumables: cur.consumables.filter((c) => c.itemId !== ref.itemId) } : cur,
+})}
                             >
                               ✕
                             </button>
@@ -613,14 +634,12 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                             <button
                               type="button"
                               className="icon-danger-btn"
-                              onClick={() =>
-                                setDraft({
-                                  ...draft,
-                                  linkedProducts: draft.linkedProducts.filter(
-                                    (c) => c.itemId !== ref.itemId
-                                  ),
-                                })
-                              }
+                              data-delete-action="ServiceItemModal" onClick={() => void removeServiceItem({
+  title: "Удалить связанный товар «" + (wh?.name ?? ref.itemId) + "»?",
+  name: wh?.name ?? ref.itemId,
+  description: "Товар будет отвязан от услуги «" + draft.name + "» после сохранения. Сам товар останется на складе.",
+  remove: (cur) => cur ? { ...cur, linkedProducts: cur.linkedProducts.filter((c) => c.itemId !== ref.itemId) } : cur,
+})}
                             >
                               ✕
                             </button>
@@ -679,14 +698,12 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                           <button
                             type="button"
                             className="icon-danger-btn"
-                            onClick={() =>
-                              setDraft({
-                                ...draft,
-                                linkedServiceIds: draft.linkedServiceIds.filter(
-                                  (id) => id !== sid
-                                ),
-                              })
-                            }
+                            data-delete-action="ServiceItemModal" onClick={() => void removeServiceItem({
+  title: "Удалить связанную услугу «" + (s?.name ?? sid) + "»?",
+  name: s?.name ?? sid,
+  description: "Связь с услугой «" + draft.name + "» будет удалена после сохранения. Сама услуга останется в каталоге.",
+  remove: (cur) => cur ? { ...cur, linkedServiceIds: cur.linkedServiceIds.filter((id) => id !== sid) } : cur,
+})}
                           >
                             ✕
                           </button>
@@ -729,11 +746,19 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                           type="button"
                           className="btn-danger"
                           disabled={!mergeTargetId || !onMerge}
-                          onClick={() => {
-                            if (mergeTargetId && onMerge) {
-                              onMerge(draft.id, mergeTargetId);
-                            }
-                          }}
+                          onClick={async () => {
+  if (!mergeTargetId || !onMerge) return;
+  const target = allServices.find((s) => s.id === mergeTargetId);
+  const ok = await confirmMerge({
+    title: 'Объединить услугу «' + draft.name + '» с «' + (target?.name ?? '') + '»?',
+    description: 'Услуга «' + draft.name + '» будет удалена из каталога. Все заказ-наряды и связи с ней перейдут к услуге «' + (target?.name ?? '') + '». Несохранённые изменения текущей карточки не сохранятся.',
+    confirmLabel: 'Объединить',
+  });
+  if (ok) {
+    trackMergeUndo('Удалено: услуга «' + draft.name + '» объединена с «' + (target?.name ?? '') + '»');
+    onMerge(draft.id, mergeTargetId);
+  }
+}}
                         >
                           Объединить в выбранную услугу
                         </button>
@@ -748,40 +773,20 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
           <div className="modal-footer">
             <div>
               {!isNew && onDelete && (
-                !confirmDelete ? (
-                  <button
-                    type="button"
-                    className="btn-danger-outline"
-                    onClick={() => setConfirmDelete(true)}
-                  >
-                    Удалить
-                  </button>
-                ) : (
-                  <div className="confirm-inline">
-                    <span>Удалить услугу?</span>
-                    <button
-                      type="button"
-                      className="btn-danger btn-sm"
-                      onClick={() => onDelete(draft.id)}
-                    >
-                      Да
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-outline btn-sm"
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      Нет
-                    </button>
-                  </div>
-                )
+                <button
+                  type="button"
+                  className="btn-danger-outline"
+                  onClick={() => onDelete(draft.id)}
+                >
+                  Удалить
+                </button>
               )}
             </div>
             <div className="modal-footer-right">
-              <button type="button" className="btn-outline" onClick={onClose}>
+              <button type="button" className="btn-outline" onClick={guard.close}>
                 Закрыть
               </button>
-              <button type="submit" className="btn-success">
+              <button type="submit" className="btn-success" disabled={!guard.canSave}>
                 Сохранить
               </button>
             </div>

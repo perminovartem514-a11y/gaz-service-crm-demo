@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { useDraftRemoval } from './useDraftRemoval';
 import {
   ClientAppeal,
   ClientContract,
@@ -222,6 +224,45 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
     return rows.sort((a, b) => b.date.localeCompare(a.date));
   }, [editing, workOrders, sales, dateFrom, dateTo]);
 
+    const removeContractorItem = useDraftRemoval(editing, setEditing);
+
+    const guard = useUnsavedChanges({
+    id: 'contractor',
+    open: Boolean(editing),
+    session: editing?.data.id,
+    name: editing ? (editing.isNew ? 'Новый контрагент' : clients.find((c) => c.id === editing.data.id)?.name || editing.data.name || 'Контрагент') : '',
+    value: editing?.data ?? null,
+    errors: editing ? {name: !editing.data.name.trim() && 'Укажите название или имя контрагента.', email: Boolean(editing.data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editing.data.email)) && 'Укажите корректный адрес электронной почты.',} : {},
+    save: () => {
+      if (!editing) return false;
+      onSaveClient(editing.data, editing.isNew);
+      setEditing(null);
+      return true;
+    },
+    close: () => setEditing(null),
+  });
+
+    const [categorySaveError, setCategorySaveError] = useState('');
+  const categoryGuard = useUnsavedChanges({
+    id: 'contractors-category',
+    open: catModalOpen,
+    name: 'Новая категория',
+    value: newCatName,
+    initial: '',
+    errors: {
+      category: categorySaveError || (!newCatName.trim() ? 'Укажите название категории.' : categories.some((c) => c.trim().toLowerCase() === newCatName.trim().toLowerCase()) ? 'Категория с таким названием уже существует.' : ''),
+    },
+    save: () => {
+      const err = onAddCategory(newCatName.trim(), null);
+      if (err) { setCategorySaveError(err); return false; }
+      setCategorySaveError('');
+      setNewCatName('');
+      setCatModalOpen(false);
+      return true;
+    },
+    close: () => { setNewCatName(''); setCategorySaveError(''); setCatModalOpen(false); },
+  });
+
   return (
     <div className="tab-page">
       <div className="tab-page-header">
@@ -425,13 +466,13 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
 
       {/* Full 6-tab Splus Counterparty Card Modal */}
       {editing && (
-        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+        <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
           <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>
                 {editing.isNew ? 'Новый контрагент' : 'Контрагент: ' + editing.data.name}
               </h2>
-              <button type="button" className="modal-close" onClick={() => setEditing(null)}>
+              <button type="button" className="modal-close" onClick={guard.close}>
                 ✕
               </button>
             </div>
@@ -507,7 +548,7 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                     </label>
                     <label className="field-label">
                       {editing.data.kind === 'company' ? 'Наименование' : 'ФИО'}
-                      <input
+                      <input data-field="name"
                         type="text"
                         value={editing.data.name}
                         onChange={(e) =>
@@ -533,7 +574,7 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                   <div className="form-grid-3">
                     <label className="field-label">
                       E-mail
-                      <input
+                      <input data-field="email"
                         type="email"
                         value={editing.data.email ?? ''}
                         onChange={(e) =>
@@ -894,15 +935,15 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                                 <button
                                   type="button"
                                   className="icon-btn-sm danger"
-                                  onClick={() =>
-                                    setEditing({
-                                      ...editing,
-                                      data: {
-                                        ...editing.data,
-                                        contracts: (editing.data.contracts ?? []).filter((x) => x.id !== ct.id),
-                                      },
-                                    })
-                                  }
+                                  data-delete-action="ContractorsTab" onClick={() => {
+  const name = ct.name || ct.number || "без названия";
+  void removeContractorItem({
+    title: "Удалить договор «" + name + "»?",
+    name,
+    description: "Договор будет удалён из карточки контрагента «" + editing.data.name + "» после сохранения. В новых документах его цены больше не будут подставляться.",
+    remove: (cur) => cur ? { ...cur, data: { ...cur.data, contracts: (cur.data.contracts ?? []).filter((x) => x.id !== ct.id) } } : cur,
+  });
+}}
                                 >
                                   ✕
                                 </button>
@@ -983,15 +1024,17 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                             <button
                               type="button"
                               className="icon-btn-sm danger"
-                              onClick={() =>
-                                setEditing({
-                                  ...editing,
-                                  data: {
-                                    ...editing.data,
-                                    vehicles: editing.data.vehicles.filter((x) => x.id !== v.id),
-                                  },
-                                })
-                              }
+                              data-delete-action="ContractorsTab" onClick={() => {
+  const name = v.model + (v.plate ? " (" + v.plate + ")" : "");
+  const linked = workOrders.filter((w) => w.vehicleId === v.id).length;
+  void removeContractorItem({
+    title: "Удалить автомобиль «" + name + "»?",
+    name,
+    blocked: linked ? "Автомобиль указан в заказ-нарядах: " + linked + ". Удаление нарушит историю обслуживания. Оставьте автомобиль в карточке контрагента." : undefined,
+    description: "Автомобиль будет удалён из карточки контрагента «" + editing.data.name + "» после сохранения.",
+    remove: (cur) => cur ? { ...cur, data: { ...cur.data, vehicles: cur.data.vehicles.filter((x) => x.id !== v.id) } } : cur,
+  });
+}}
                             >
                               ✕
                             </button>
@@ -1175,17 +1218,15 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setEditing(null)}>
+                <button type="button" className="btn-outline" onClick={guard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!editing.data.name.trim()}
-                  onClick={() => {
-                    onSaveClient(editing.data, editing.isNew);
-                    setEditing(null);
-                  }}
+                  disabled={!guard.canSave}
+                  onClick={() => void guard.save()}
+                  data-save-action="true"
                 >
                   Сохранить
                 </button>
@@ -1196,41 +1237,36 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
       )}
 
       {catModalOpen && (
-        <div className="modal-backdrop" onClick={() => setCatModalOpen(false)}>
+        <div className="modal-backdrop" {...categoryGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) categoryGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новая категория контрагентов</h2>
-              <button type="button" className="modal-close" onClick={() => setCatModalOpen(false)}>
+              <button type="button" className="modal-close" onClick={categoryGuard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Название категории
-                <input
+                <input data-field="category"
                   type="text"
                   value={newCatName}
                   placeholder="Например: Страховые компании"
-                  onChange={(e) => setNewCatName(e.target.value)}
+                  onChange={(e) => { setNewCatName(e.target.value); setCategorySaveError(''); }}
                 />
               </label>
             </div>
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setCatModalOpen(false)}>
+                <button type="button" className="btn-outline" onClick={categoryGuard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!newCatName.trim()}
-                  onClick={() => {
-                    const err = onAddCategory(newCatName.trim(), null);
-                    if (err) return;
-                    setNewCatName('');
-                    setCatModalOpen(false);
-                  }}
+                  disabled={!categoryGuard.canSave}
+                  onClick={() => void categoryGuard.save()}
                 >
                   Сохранить
                 </button>

@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { useConfirm } from './ConfirmDialog';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { useDraftRemoval } from './useDraftRemoval';
 import {
   StockAdjustment,
   StockReceipt,
@@ -15,6 +18,7 @@ import {
 import { calcAdjustmentLine, getStockStatus } from '../logic/inventory';
 import { calcRequiredOrders } from '../logic/reports';
 import { WarehouseItemModal } from './WarehouseItemModal';
+import { Tabs } from './Tabs';
 import { CategoryTree } from './CategoryTree';
 import {
   categoryMatchesSelection,
@@ -48,7 +52,7 @@ interface WarehouseTabProps {
   onRenameCategory: (path: string, newName: string) => string | null;
   onDeleteCategory: (path: string) => string | null;
   onSaveItem: (item: WarehouseItem, isNew: boolean) => void;
-  onDeleteItem: (itemId: string) => void;
+  onDeleteItem: (itemId: string) => void | Promise<boolean>;
   onRestoreItem: (itemId: string) => void;
   onPermanentDeleteItem: (itemId: string) => void;
   onAddReceipt: (input: {
@@ -374,6 +378,162 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
     { id: 'trash', label: 'Корзина (' + trashedItems.length + ')' },
   ];
 
+    const removeUpd = useDraftRemoval(updLines, setUpdLines);
+  const removeAdjLine = useDraftRemoval(adjLines, setAdjLines);
+  const removeTrLine = useDraftRemoval(trLines, setTrLines);
+
+    const [categorySaveError, setCategorySaveError] = useState('');
+  const categoryGuard = useUnsavedChanges({
+    id: 'warehouse-category',
+    open: catModalOpen,
+    name: 'Новая категория',
+    value: newCatName,
+    initial: '',
+    errors: {
+      category: categorySaveError || (!newCatName.trim() ? 'Укажите название категории.' : categories.some((c) => c.trim().toLowerCase() === newCatName.trim().toLowerCase()) ? 'Категория с таким названием уже существует.' : ''),
+    },
+    save: () => {
+      const err = onAddCategory(newCatName.trim(), null);
+      if (err) { setCategorySaveError(err); return false; }
+      setCategorySaveError('');
+      setNewCatName('');
+      setCatModalOpen(false);
+      return true;
+    },
+    close: () => { setNewCatName(''); setCategorySaveError(''); setCatModalOpen(false); },
+  });
+
+    const { confirm: confirmPosting } = useConfirm();
+
+    const receiptGuard = useUnsavedChanges({
+    id: 'warehouse-receipt',
+    open: receiptModalOpen,
+    name: rcptInvNum ? 'Поступление по накладной №' + rcptInvNum : 'Новое поступление',
+    value: { rcptItemId, rcptQty, rcptPrice, rcptSupplier, rcptInvNum, rcptInvDate, rcptComment, rcptWarehouse, rcptWithVat, updLines },
+    errors: {item: updLines.length === 0 && !activeItems.some((w) => w.id === rcptItemId) && 'Выберите товар.',
+qty: updLines.length === 0 && (!rcptQty.trim() || !Number.isFinite(Number(rcptQty)) || Number(rcptQty) <= 0) && 'Количество должно быть больше 0.',
+price: updLines.length === 0 && rcptPrice.trim() !== '' && (!Number.isFinite(Number(rcptPrice)) || Number(rcptPrice) < 0) && 'Цена не может быть отрицательной.',
+date: !rcptInvDate && 'Укажите дату накладной.',
+upd: updLines.some((l) => !l.matchedItemId || !Number.isFinite(l.qty) || l.qty <= 0) && 'Проверьте товары и количество в строках УПД.',},
+    allowPristineSave: true,
+    save: async () => {
+const approved = await confirmPosting({
+  kind: 'action',
+  title: updLines.length ? 'Оприходовать УПД №' + rcptInvNum + '?' : 'Оприходовать товар «' + (activeItems.find((w) => w.id === rcptItemId)?.name ?? '') + '»?',
+  description: updLines.length ? 'На склад поступят товары из УПД: ' + updLines.length + ' поз. Для каждой строки будет создана партия FIFO, остатки увеличатся.' : 'На склад «' + rcptWarehouse + '» поступит ' + rcptQty + ' ед. товара. Будет создана новая партия FIFO, остаток увеличится.',
+  confirmLabel: 'Оприходовать',
+});
+if (!approved) return false;
+if (updLines.length > 0) {
+                      for (const ul of updLines) {
+                        if (!ul.matchedItemId || ul.qty <= 0) continue;
+                        onAddReceipt({
+                          itemId: ul.matchedItemId,
+                          qty: ul.qty,
+                          purchasePrice: ul.price,
+                          supplier: rcptSupplier,
+                          invoiceNumber: rcptInvNum,
+                          invoiceDate: rcptInvDate,
+                          warehouse: ul.warehouse,
+                          withVat: rcptWithVat,
+                          comment: rcptComment || `Импорт УПД №${rcptInvNum}`,
+                        });
+                      }
+                      setUpdLines([]);
+                      setUpdMessage(null);
+                    } else {
+                      onAddReceipt({
+                        itemId: rcptItemId,
+                        qty: Number(rcptQty) || 0,
+                        purchasePrice: Number(rcptPrice) || 0,
+                        supplier: rcptSupplier,
+                        invoiceNumber: rcptInvNum,
+                        invoiceDate: rcptInvDate,
+                        warehouse: rcptWarehouse,
+                        withVat: rcptWithVat,
+                        comment: rcptComment,
+                      });
+                    }
+setReceiptModalOpen(false);
+      return true;
+    },
+    close: () => { setReceiptModalOpen(false); setUpdLines([]); setUpdMessage(null); },
+  });
+
+    const adjGuard = useUnsavedChanges({
+    id: 'warehouse-adjustment',
+    open: adjModalOpen,
+    name: 'Корректировка склада «' + adjWarehouse + '»',
+    value: { adjWarehouse, adjWithVat, adjCounterparty, adjReason, adjLines },
+    errors: {lines: adjLines.length === 0 ? 'Добавьте хотя бы один товар.' : adjLines.some((l) => !Number.isFinite(l.factQty) || l.factQty < 0 || !Number.isFinite(l.price) || l.price < 0) ? 'Фактическое количество и цена должны быть числами не меньше 0.' : '',},
+    allowPristineSave: true,
+    save: async () => {
+const approved = await confirmPosting({
+  kind: 'action',
+  title: 'Провести корректировку склада «' + adjWarehouse + '»?',
+  description: 'Текущие остатки товаров (' + adjLines.length + ' поз.) будут заменены фактическими значениями из документа. Изменения сразу отразятся на складе.',
+  confirmLabel: 'Провести корректировку',
+});
+if (!approved) return false;
+onAddMultiAdjustment({
+                      warehouseName: adjWarehouse,
+                      withVat: adjWithVat,
+                      counterparty: adjCounterparty,
+                      reason: adjReason,
+                      lines: adjLines,
+                    });
+setAdjModalOpen(false);
+      return true;
+    },
+    close: () => setAdjModalOpen(false),
+  });
+
+    const trGuard = useUnsavedChanges({
+    id: 'warehouse-transfer',
+    open: trModalOpen,
+    name: 'Новое перемещение',
+    value: { trFrom, trTo, trComment, trLines },
+    errors: {to: trFrom === trTo && 'Склад-получатель должен отличаться от склада-отправителя.',
+lines: trLines.length === 0 ? 'Добавьте хотя бы один товар.' : trLines.some((l) => !Number.isFinite(l.qty) || l.qty <= 0) ? 'Количество должно быть больше 0.' : trLines.some((l) => l.qty > (activeItems.find((w) => w.id === l.itemId)?.stockQty ?? 0)) ? 'Количество превышает остаток на складе-отправителе.' : '',},
+    allowPristineSave: true,
+    save: async () => {
+const approved = await confirmPosting({
+  kind: 'action',
+  title: 'Провести перемещение между складами?',
+  description: 'Товары (' + trLines.length + ' поз.) будут списаны со склада «' + trFrom + '» и зачислены на склад «' + trTo + '». Остатки обоих складов изменятся сразу.',
+  confirmLabel: 'Переместить',
+});
+if (!approved) return false;
+onAddTransfer({
+                      fromWarehouse: trFrom,
+                      toWarehouse: trTo,
+                      lines: trLines,
+                      comment: trComment,
+                    });
+setTrModalOpen(false);
+      return true;
+    },
+    close: () => setTrModalOpen(false),
+  });
+
+    const soGuard = useUnsavedChanges({
+    id: 'supplier-order',
+    open: soModalOpen,
+    name: 'Новый заказ поставщику',
+    value: { soItemId, soQty, soSupplier },
+    errors: {item: !activeItems.some((w) => w.id === soItemId) && 'Выберите товар.',
+qty: (!soQty.trim() || !Number.isFinite(Number(soQty)) || Number(soQty) <= 0) && 'Количество должно быть больше 0.',
+supplier: !soSupplier.trim() && 'Укажите поставщика.',},
+    allowPristineSave: true,
+    save: () => {
+const item = activeItems.find((w) => w.id === soItemId);
+if (item) onCreateSupplierOrder(item, Number(soQty) || 1, soSupplier);
+setSoModalOpen(false);
+      return true;
+    },
+    close: () => setSoModalOpen(false),
+  });
+
   return (
     <div className="tab-page">
       <div className="tab-page-header">
@@ -455,18 +615,13 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
       </div>
 
       {/* 8 Splus Warehouse Tabs */}
-      <div className="subtabs-bar scrollable-subtabs">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={'subtab-btn ' + (subTab === t.id ? 'active' : '')}
-            onClick={() => setSubTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs<WhSubTab>
+        ariaLabel="Разделы склада"
+        className="crm-tabs-section"
+        items={TABS}
+        value={subTab}
+        onChange={setSubTab}
+      />
 
       {/* TAB 1: ТОВАРЫ */}
       {subTab === 'goods' && (
@@ -870,7 +1025,15 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                       <button
                         type="button"
                         className="btn-xs-outline"
-                        onClick={() => onReceiveSupplierOrder(so.id)}
+                        onClick={async () => {
+  const ok = await confirmPosting({
+    kind: 'action',
+    title: 'Оприходовать «' + so.itemName + '» по заказу поставщику?',
+    description: 'На склад поступит ' + so.qty + ' ' + so.unit + ' от поставщика «' + so.supplier + '». Будет создана партия FIFO, а заказ получит статус «Оприходован».',
+    confirmLabel: 'Оприходовать',
+  });
+  if (ok) onReceiveSupplierOrder(so.id);
+}}
                       >
                         Оприходовать
                       </button>
@@ -1026,41 +1189,36 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
 
       {/* Category Modal */}
       {catModalOpen && (
-        <div className="modal-backdrop" onClick={() => setCatModalOpen(false)}>
+        <div className="modal-backdrop" {...categoryGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) categoryGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новая категория склада</h2>
-              <button type="button" className="modal-close" onClick={() => setCatModalOpen(false)}>
+              <button type="button" className="modal-close" onClick={categoryGuard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Название категории
-                <input
+                <input data-field="category"
                   type="text"
                   value={newCatName}
                   placeholder="Например: Подвеска и рулевое"
-                  onChange={(e) => setNewCatName(e.target.value)}
+                  onChange={(e) => { setNewCatName(e.target.value); setCategorySaveError(''); }}
                 />
               </label>
             </div>
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setCatModalOpen(false)}>
+                <button type="button" className="btn-outline" onClick={categoryGuard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!newCatName.trim()}
-                  onClick={() => {
-                    const err = onAddCategory(newCatName.trim(), null);
-                    if (err) return;
-                    setNewCatName('');
-                    setCatModalOpen(false);
-                  }}
+                  disabled={!categoryGuard.canSave}
+                  onClick={() => void categoryGuard.save()}
                 >
                   Сохранить
                 </button>
@@ -1072,11 +1230,11 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
 
       {/* Receipt Modal */}
       {receiptModalOpen && (
-        <div className="modal-backdrop" onClick={() => setReceiptModalOpen(false)}>
+        <div className="modal-backdrop" {...receiptGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) receiptGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новое поступление на склад</h2>
-              <button type="button" className="modal-close" onClick={() => setReceiptModalOpen(false)}>
+              <button type="button" className="modal-close" onClick={receiptGuard.close}>
                 ✕
               </button>
             </div>
@@ -1108,10 +1266,12 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                   <button
                     type="button"
                     className="btn-ghost-sm"
-                    onClick={() => {
-                      setUpdLines([]);
-                      setUpdMessage(null);
-                    }}
+                    data-delete-action="WarehouseTab" onClick={() => void removeUpd({
+  title: "Удалить загруженные строки УПД (" + updLines.length + ")?",
+  name: "строки УПД",
+  description: "Загруженные строки и выбранное сопоставление с товарами будут очищены. Складские остатки не изменятся.",
+  remove: () => [],
+})}
                   >
                     Сбросить УПД
                   </button>
@@ -1131,7 +1291,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                 </label>
                 <label className="field-label">
                   Дата накладной
-                  <input type="date" value={rcptInvDate} onChange={(e) => setRcptInvDate(e.target.value)} />
+                  <input data-field="date" type="date" value={rcptInvDate} onChange={(e) => setRcptInvDate(e.target.value)} />
                 </label>
               </div>
               <div className="form-grid-2">
@@ -1161,7 +1321,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                         <tr key={idx}>
                           <td>
                             <div style={{ fontSize: 12, color: '#64748b' }}>{ul.name} ({ul.oem || '—'})</div>
-                            <select
+                            <select data-field="upd"
                               value={ul.matchedItemId}
                               onChange={(e) =>
                                 setUpdLines((prev) =>
@@ -1202,7 +1362,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                   <div className="form-grid-2">
                     <label className="field-label">
                       Товар
-                      <select value={rcptItemId} onChange={(e) => setRcptItemId(e.target.value)}>
+                      <select data-field="item" value={rcptItemId} onChange={(e) => setRcptItemId(e.target.value)}>
                         {activeItems.map((w) => (
                           <option key={w.id} value={w.id}>
                             {w.name} ({w.oem}) — {w.warehouse}
@@ -1222,11 +1382,11 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                   <div className="form-grid-2">
                     <label className="field-label">
                       Количество
-                      <input type="number" min={1} value={rcptQty} onChange={(e) => setRcptQty(e.target.value)} />
+                      <input data-field="qty" type="number" min={1} value={rcptQty} onChange={(e) => setRcptQty(e.target.value)} />
                     </label>
                     <label className="field-label">
                       Цена закупки (₽)
-                      <input type="number" min={0} value={rcptPrice} placeholder="Текущая" onChange={(e) => setRcptPrice(e.target.value)} />
+                      <input data-field="price" type="number" min={0} value={rcptPrice} placeholder="Текущая" onChange={(e) => setRcptPrice(e.target.value)} />
                     </label>
                   </div>
                 </>
@@ -1239,45 +1399,13 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setReceiptModalOpen(false)}>
+                <button type="button" className="btn-outline" onClick={receiptGuard.close}>
                   Закрыть
                 </button>
-                <button
+                <button disabled={!receiptGuard.canSave}
                   type="button"
                   className="btn-primary"
-                  onClick={() => {
-                    if (updLines.length > 0) {
-                      for (const ul of updLines) {
-                        if (!ul.matchedItemId || ul.qty <= 0) continue;
-                        onAddReceipt({
-                          itemId: ul.matchedItemId,
-                          qty: ul.qty,
-                          purchasePrice: ul.price,
-                          supplier: rcptSupplier,
-                          invoiceNumber: rcptInvNum,
-                          invoiceDate: rcptInvDate,
-                          warehouse: ul.warehouse,
-                          withVat: rcptWithVat,
-                          comment: rcptComment || `Импорт УПД №${rcptInvNum}`,
-                        });
-                      }
-                      setUpdLines([]);
-                      setUpdMessage(null);
-                    } else {
-                      onAddReceipt({
-                        itemId: rcptItemId,
-                        qty: Number(rcptQty) || 0,
-                        purchasePrice: Number(rcptPrice) || 0,
-                        supplier: rcptSupplier,
-                        invoiceNumber: rcptInvNum,
-                        invoiceDate: rcptInvDate,
-                        warehouse: rcptWarehouse,
-                        withVat: rcptWithVat,
-                        comment: rcptComment,
-                      });
-                    }
-                    setReceiptModalOpen(false);
-                  }}
+                  onClick={() => void receiptGuard.save()}
                 >
                   {updLines.length > 0 ? `Провести УПД (${updLines.length} поз.)` : 'Сохранить (FIFO-партия)'}
                 </button>
@@ -1289,11 +1417,11 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
 
       {/* Splus Multi-Line Adjustment (Корректировка № N) Modal */}
       {adjModalOpen && (
-        <div className="modal-backdrop" onClick={() => setAdjModalOpen(false)}>
+        <div className="modal-backdrop" {...adjGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) adjGuard.close(); }}>
           <div className="modal-card modal-xl" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Корректировка № {adjustments.length + 1}</h2>
-              <button type="button" className="modal-close" onClick={() => setAdjModalOpen(false)}>
+              <button type="button" className="modal-close" onClick={adjGuard.close}>
                 ✕
               </button>
             </div>
@@ -1328,7 +1456,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
               </div>
 
               <div className="inline-add-row">
-                <select
+                <select data-field="lines"
                   className="post-select flex-1"
                   value={adjPickItemId}
                   onChange={(e) => setAdjPickItemId(e.target.value)}
@@ -1429,9 +1557,12 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                             <button
                               type="button"
                               className="icon-btn-sm danger"
-                              onClick={() =>
-                                setAdjLines(adjLines.filter((l) => l.itemId !== row.itemId))
-                              }
+                              data-delete-action="WarehouseTab" onClick={() => void removeAdjLine({
+  title: "Удалить «" + item.name + "» из документа?",
+  name: item.name,
+  description: "Строка будет удалена из черновика складского документа. Остатки на складе пока не изменятся.",
+  remove: (cur) => cur.filter((l) => l.itemId !== row.itemId),
+})}
                             >
                               ✕
                             </button>
@@ -1455,23 +1586,14 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
             <div className="modal-footer">
               <span className="muted-cell">Остатки на складе обновятся по столбцу «Факт»</span>
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setAdjModalOpen(false)}>
+                <button type="button" className="btn-outline" onClick={adjGuard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={adjLines.length === 0}
-                  onClick={() => {
-                    onAddMultiAdjustment({
-                      warehouseName: adjWarehouse,
-                      withVat: adjWithVat,
-                      counterparty: adjCounterparty,
-                      reason: adjReason,
-                      lines: adjLines,
-                    });
-                    setAdjModalOpen(false);
-                  }}
+                  disabled={!adjGuard.canSave}
+                  onClick={() => void adjGuard.save()}
                 >
                   Сохранить и применить
                 </button>
@@ -1483,11 +1605,11 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
 
       {/* Transfer Modal */}
       {trModalOpen && (
-        <div className="modal-backdrop" onClick={() => setTrModalOpen(false)}>
+        <div className="modal-backdrop" {...trGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) trGuard.close(); }}>
           <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новое перемещение между складами</h2>
-              <button type="button" className="modal-close" onClick={() => setTrModalOpen(false)}>
+              <button type="button" className="modal-close" onClick={trGuard.close}>
                 ✕
               </button>
             </div>
@@ -1505,7 +1627,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                 </label>
                 <label className="field-label">
                   Склад получатель
-                  <select value={trTo} onChange={(e) => setTrTo(e.target.value)}>
+                  <select data-field="to" value={trTo} onChange={(e) => setTrTo(e.target.value)}>
                     {warehouseNames.map((wn) => (
                       <option key={wn} value={wn}>
                         {wn}
@@ -1515,7 +1637,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                 </label>
               </div>
               <div className="inline-add-row">
-                <select
+                <select data-field="lines"
                   className="post-select flex-1"
                   value={trPickItemId}
                   onChange={(e) => setTrPickItemId(e.target.value)}
@@ -1580,9 +1702,12 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                             <button
                               type="button"
                               className="icon-btn-sm danger"
-                              onClick={() =>
-                                setTrLines(trLines.filter((l) => l.itemId !== row.itemId))
-                              }
+                              data-delete-action="WarehouseTab" onClick={() => void removeTrLine({
+  title: "Удалить «" + item.name + "» из перемещения?",
+  name: item.name,
+  description: "Строка будет удалена из черновика перемещения. Остатки на складах пока не изменятся.",
+  remove: (cur) => cur.filter((l) => l.itemId !== row.itemId),
+})}
                             >
                               ✕
                             </button>
@@ -1606,22 +1731,14 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setTrModalOpen(false)}>
+                <button type="button" className="btn-outline" onClick={trGuard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={trLines.length === 0 || trFrom === trTo}
-                  onClick={() => {
-                    onAddTransfer({
-                      fromWarehouse: trFrom,
-                      toWarehouse: trTo,
-                      lines: trLines,
-                      comment: trComment,
-                    });
-                    setTrModalOpen(false);
-                  }}
+                  disabled={!trGuard.canSave}
+                  onClick={() => void trGuard.save()}
                 >
                   Переместить
                 </button>
@@ -1633,18 +1750,18 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
 
       {/* Supplier Order Modal */}
       {soModalOpen && (
-        <div className="modal-backdrop" onClick={() => setSoModalOpen(false)}>
+        <div className="modal-backdrop" {...soGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) soGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новый заказ поставщику</h2>
-              <button type="button" className="modal-close" onClick={() => setSoModalOpen(false)}>
+              <button type="button" className="modal-close" onClick={soGuard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Товар
-                <select value={soItemId} onChange={(e) => setSoItemId(e.target.value)}>
+                <select data-field="item" value={soItemId} onChange={(e) => setSoItemId(e.target.value)}>
                   {activeItems.map((w) => (
                     <option key={w.id} value={w.id}>
                       {w.name} ({w.oem})
@@ -1655,28 +1772,24 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
               <div className="form-grid-2">
                 <label className="field-label">
                   Количество
-                  <input type="number" min={1} value={soQty} onChange={(e) => setSoQty(e.target.value)} />
+                  <input data-field="qty" type="number" min={1} value={soQty} onChange={(e) => setSoQty(e.target.value)} />
                 </label>
                 <label className="field-label">
                   Поставщик
-                  <input type="text" value={soSupplier} onChange={(e) => setSoSupplier(e.target.value)} />
+                  <input data-field="supplier" type="text" value={soSupplier} onChange={(e) => setSoSupplier(e.target.value)} />
                 </label>
               </div>
             </div>
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setSoModalOpen(false)}>
+                <button type="button" className="btn-outline" onClick={soGuard.close}>
                   Закрыть
                 </button>
-                <button
+                <button disabled={!soGuard.canSave}
                   type="button"
                   className="btn-primary"
-                  onClick={() => {
-                    const item = activeItems.find((w) => w.id === soItemId);
-                    if (item) onCreateSupplierOrder(item, Number(soQty) || 1, soSupplier);
-                    setSoModalOpen(false);
-                  }}
+                  onClick={() => void soGuard.save()}
                 >
                   Сохранить
                 </button>
@@ -1699,8 +1812,9 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
             setEditingItem(null);
           }}
           onDelete={(id) => {
-            onDeleteItem(id);
-            setEditingItem(null);
+            void Promise.resolve(onDeleteItem(id)).then((deleted) => {
+              if (deleted !== false) setEditingItem(null);
+            });
           }}
         />
       )}

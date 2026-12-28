@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { ConfirmDialog, useConfirm } from './ConfirmDialog';
 import {
   UNCATEGORIZED,
   buildCategoryTree,
@@ -58,6 +60,7 @@ export const CategoryTree: React.FC<CategoryTreeProps> = ({
 }) => {
   const tree = useMemo(() => flattenCategoryTree(buildCategoryTree(categories)), [categories]);
   const [menu, setMenu] = useState<{ path: string; x: number; y: number } | null>(null);
+  const { trackUndo, notify } = useConfirm();
   const [dialog, setDialog] = useState<DialogMode | null>(null);
   const [draftName, setDraftName] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -165,6 +168,24 @@ export const CategoryTree: React.FC<CategoryTreeProps> = ({
 
   const deleteInfo =
     dialog?.kind === 'delete' ? describeDelete(dialog.path) : null;
+
+    const guard = useUnsavedChanges({
+    id: 'category-tree',
+    open: Boolean(dialog && dialog.kind !== 'delete'),
+    session: dialog ? JSON.stringify(dialog) : null,
+    name: dialog?.kind === 'rename' ? 'Категория «' + leafCategoryName(dialog.path) + '»' : 'Новая категория',
+    value: draftName,
+    initial: dialog?.kind === 'rename' ? leafCategoryName(dialog.path) : '',
+    errors: { category: !draftName.trim() ? 'Укажите название категории.' : formError },
+    save: () => {
+      if (!dialog || dialog.kind === 'delete') return false;
+      const err = dialog.kind === 'rename' ? onRename(dialog.path, draftName) : onAdd(draftName, dialog.parentPath);
+      if (err) { setFormError(err); return false; }
+      setDialog(null);
+      return true;
+    },
+    close: () => setDialog(null),
+  });
 
   return (
     <aside className="folder-tree-panel" aria-label={title}>
@@ -290,8 +311,33 @@ export const CategoryTree: React.FC<CategoryTreeProps> = ({
         </div>
       )}
 
-      {dialog && (
-        <div className="modal-backdrop" onClick={() => setDialog(null)}>
+      {dialog && dialog.kind === 'delete' && (
+        <ConfirmDialog
+          kind={deleteInfo && 'error' in deleteInfo ? 'blocked' : 'delete'}
+          title={deleteInfo && 'error' in deleteInfo
+            ? 'Нельзя удалить категорию «' + leafCategoryName(dialog.path) + '»'
+            : 'Удалить категорию «' + leafCategoryName(dialog.path) + '»?'}
+          description={deleteInfo && 'error' in deleteInfo ? deleteInfo.error : deleteInfo ? (
+            <>
+              <p>Внутри {deleteInfo.itemCount} {pluralRu(deleteInfo.itemCount, itemNoun)}. Позиции не удаляются — они перейдут в «{deleteInfo.destinationLabel}».</p>
+              {deleteInfo.childCount > 0 && (
+                <p>Подкатегорий: {deleteInfo.childCount}. Они поднимутся на уровень выше и сохранят свои позиции.</p>
+              )}
+            </>
+          ) : null}
+          onResolve={(result) => {
+            if (result === 'confirm' && dialog.kind === 'delete') {
+              trackUndo('Удалено: категория «' + leafCategoryName(dialog.path) + '»');
+              const err = onDelete(dialog.path);
+              if (err) notify(err, { tone: 'error' });
+            }
+            setDialog(null);
+          }}
+        />
+      )}
+
+      {dialog && dialog.kind !== 'delete' && (
+        <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
           <div
             className="modal-card category-dialog"
             role="dialog"
@@ -302,44 +348,20 @@ export const CategoryTree: React.FC<CategoryTreeProps> = ({
               <h2>
                 {dialog.kind === 'rename'
                   ? 'Переименовать категорию'
-                  : dialog.kind === 'add'
-                    ? dialog.parentPath
-                      ? 'Новая подкатегория'
-                      : 'Новая категория'
-                    : 'Удалить категорию?'}
+                  : dialog.parentPath
+                    ? 'Новая подкатегория'
+                    : 'Новая категория'}
               </h2>
-              <button type="button" className="modal-close" onClick={() => setDialog(null)} aria-label="Закрыть">
+              <button type="button" className="modal-close" onClick={guard.close} aria-label="Закрыть">
                 ✕
               </button>
             </div>
             <div className="modal-body">
-              {dialog.kind === 'delete' ? (
-                deleteInfo && 'error' in deleteInfo ? (
-                  <p className="form-error-text">{deleteInfo.error}</p>
-                ) : deleteInfo ? (
-                  <div className="category-delete-copy">
-                    <p>
-                      Категория <strong>«{leafCategoryName(dialog.path)}»</strong> будет удалена.
-                    </p>
-                    <p>
-                      Внутри {deleteInfo.itemCount}{' '}
-                      {pluralRu(deleteInfo.itemCount, itemNoun)}. Позиции не удаляются — они
-                      перейдут в <strong>«{deleteInfo.destinationLabel}»</strong>.
-                    </p>
-                    {deleteInfo.childCount > 0 && (
-                      <p>
-                        Подкатегорий: {deleteInfo.childCount}. Они поднимутся на уровень выше и
-                        сохранят свои позиции.
-                      </p>
-                    )}
-                  </div>
-                ) : null
-              ) : (
                 <label className="field-label">
                   {dialog.kind === 'add' && dialog.parentPath
                     ? 'Название подкатегории в «' + leafCategoryName(dialog.parentPath) + '»'
                     : 'Название категории'}
-                  <input
+                  <input data-field="category"
                     type="text"
                     value={draftName}
                     autoFocus
@@ -351,34 +373,22 @@ export const CategoryTree: React.FC<CategoryTreeProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        submitDialog();
+                        void guard.save();
                       }
                     }}
                   />
                 </label>
-              )}
               {formError && <p className="form-error-text">{formError}</p>}
             </div>
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setDialog(null)}>
+                <button type="button" className="btn-outline" onClick={guard.close}>
                   Отмена
                 </button>
-                {dialog.kind === 'delete' ? (
-                  <button
-                    type="button"
-                    className="btn-danger"
-                    disabled={Boolean(deleteInfo && 'error' in deleteInfo)}
-                    onClick={submitDialog}
-                  >
-                    Удалить категорию
-                  </button>
-                ) : (
-                  <button type="button" className="btn-primary" onClick={submitDialog}>
+                  <button disabled={!guard.canSave} type="button" className="btn-primary" onClick={() => void guard.save()}>
                     Сохранить
                   </button>
-                )}
               </div>
             </div>
           </div>

@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { useConfirm } from './ConfirmDialog';
 import {
   ClientRecord,
   CrmTask,
@@ -26,7 +28,7 @@ interface TasksTabProps {
   clients: ClientRecord[];
   taskSettings: TaskBoardSettings;
   onSaveTask: (task: CrmTask, isNew: boolean) => void;
-  onDeleteTask: (taskId: string) => void;
+  onDeleteTask: (taskId: string) => void | Promise<boolean>;
   onUpdateTaskSettings: (next: TaskBoardSettings) => void;
   onOpenWorkOrder?: (wo: WorkOrder) => void;
 }
@@ -157,6 +159,41 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     });
     setNewSettingText('');
   };
+
+    const { ask: askTaskDelete, confirm: confirmTaskDelete, trackUndo: trackTaskUndo } = useConfirm();
+
+    const guard = useUnsavedChanges({
+    id: 'task',
+    open: Boolean(editingTask),
+    session: editingTask?.data.id,
+    name: editingTask ? (editingTask.isNew ? 'Новая задача' : tasks.find((t) => t.id === editingTask.data.id)?.title || editingTask.data.title || 'Задача') : '',
+    value: editingTask?.data ?? null,
+    errors: editingTask ? {title: !editingTask.data.title.trim() && 'Укажите название задачи.',} : {},
+    save: () => {
+      if (!editingTask) return false;
+      onSaveTask(editingTask.data, editingTask.isNew);
+      setEditingTask(null);
+      return true;
+    },
+    close: () => setEditingTask(null),
+  });
+
+    const taskSettingsGuard = useUnsavedChanges({
+    id: 'task-settings',
+    open: settingsOpen,
+    name: 'Настройки задачника',
+    value: newSettingText,
+    initial: '',
+    errors: {
+      newSetting: taskSettings[settingsTab].includes(newSettingText.trim()) ? 'Такой пункт уже есть в списке.' : '',
+    },
+    save: () => {
+      if (!newSettingText.trim()) return false;
+      addSettingItem();
+      return true;
+    },
+    close: () => { setNewSettingText(''); setSettingsOpen(false); },
+  });
 
   return (
     <div className="tab-page">
@@ -451,18 +488,18 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       )}
 
       {editingTask && (
-        <div className="modal-backdrop" onClick={() => setEditingTask(null)}>
+        <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
           <div className="modal-card modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>{editingTask.isNew ? 'Новая задача' : 'Редактировать задачу'}</h2>
-              <button type="button" className="modal-close" onClick={() => setEditingTask(null)}>
+              <button type="button" className="modal-close" onClick={guard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Формулировка задачи
-                <input
+                <input data-field="title"
                   type="text"
                   value={editingTask.data.title}
                   placeholder="Например: Позвонить клиенту по готовности"
@@ -694,8 +731,9 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     type="button"
                     className="btn-danger-outline"
                     onClick={() => {
-                      onDeleteTask(editingTask.data.id);
-                      setEditingTask(null);
+                      void Promise.resolve(onDeleteTask(editingTask.data.id)).then((deleted) => {
+                        if (deleted !== false) setEditingTask(null);
+                      });
                     }}
                   >
                     Удалить задачу
@@ -703,17 +741,15 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 )}
               </div>
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setEditingTask(null)}>
+                <button type="button" className="btn-outline" onClick={guard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!editingTask.data.title.trim()}
-                  onClick={() => {
-                    onSaveTask(editingTask.data, editingTask.isNew);
-                    setEditingTask(null);
-                  }}
+                  disabled={!guard.canSave}
+                  onClick={() => void guard.save()}
+                  data-save-action="true"
                 >
                   Сохранить
                 </button>
@@ -724,11 +760,11 @@ export const TasksTab: React.FC<TasksTabProps> = ({
       )}
 
       {settingsOpen && (
-        <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>
+        <div className="modal-backdrop" {...taskSettingsGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) taskSettingsGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Настройки задачника</h2>
-              <button type="button" className="modal-close" onClick={() => setSettingsOpen(false)}>
+              <button type="button" className="modal-close" onClick={taskSettingsGuard.close}>
                 ✕
               </button>
             </div>
@@ -757,14 +793,14 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 </button>
               </div>
               <div className="inline-add-row">
-                <input
+                <input data-field="newSetting"
                   type="text"
                   className="filter-search"
                   placeholder="Добавить пункт..."
                   value={newSettingText}
                   onChange={(e) => setNewSettingText(e.target.value)}
                 />
-                <button type="button" className="btn-primary" onClick={addSettingItem}>
+                <button type="button" className="btn-primary" disabled={!taskSettingsGuard.canSave} onClick={() => void taskSettingsGuard.save()}>
                   Добавить
                 </button>
               </div>
@@ -775,12 +811,28 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     <button
                       type="button"
                       className="icon-btn-sm danger"
-                      onClick={() =>
-                        onUpdateTaskSettings({
-                          ...taskSettings,
-                          [settingsTab]: taskSettings[settingsTab].filter((_, i) => i !== idx),
-                        })
-                      }
+                      data-delete-action="TasksTab" onClick={() => void (async () => {
+  const label = settingsTab === "types" ? "тип задачи" : settingsTab === "templates" ? "формулировку задачи" : "сообщение";
+  const linked = settingsTab === "types" ? tasks.filter((t) => t.taskType === item).length : 0;
+  if (linked) {
+    await askTaskDelete({
+      kind: "blocked",
+      title: "Нельзя удалить тип задачи «" + item + "»",
+      description: "Этот тип указан в задачах: " + linked + ". Сначала измените тип у этих задач.",
+    });
+    return;
+  }
+  const ok = await confirmTaskDelete({
+    title: "Удалить " + label + " «" + item + "»?",
+    description: "Пункт будет удалён из настроек задачника и больше не появится в подсказках.",
+  });
+  if (!ok) return;
+  trackTaskUndo("Удалено: «" + item + "»");
+  onUpdateTaskSettings({
+    ...taskSettings,
+    [settingsTab]: taskSettings[settingsTab].filter((_, i) => i !== idx),
+  });
+})()}
                     >
                       ✕
                     </button>
@@ -790,7 +842,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
             </div>
             <div className="modal-footer">
               <span />
-              <button type="button" className="btn-primary" onClick={() => setSettingsOpen(false)}>
+              <button type="button" className="btn-primary" onClick={taskSettingsGuard.close}>
                 Готово
               </button>
             </div>

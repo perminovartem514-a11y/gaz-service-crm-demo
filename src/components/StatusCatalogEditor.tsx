@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { useSettingsInlineEdit } from './settingsDraftContext';
+import { ConfirmDialog, useConfirm } from './ConfirmDialog';
 import {
   StatusKind,
   deleteBlockReason,
@@ -37,6 +39,7 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
   onReorder,
   onDelete,
 }) => {
+  const { trackUndo, notify } = useConfirm();
   const [newLabel, setNewLabel] = useState('');
   const [newColor, setNewColor] = useState('#2563eb');
   const [addError, setAddError] = useState<string | null>(null);
@@ -47,6 +50,20 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [transferTo, setTransferTo] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const originalEditing = statuses.find((s) => s.id === editingId);
+  const settingsDraft = useSettingsInlineEdit({
+    dirty: Boolean(originalEditing && (editLabel !== originalEditing.label || editColor !== originalEditing.color)),
+    valid: !originalEditing || !validateStatusLabel(statuses, editLabel, originalEditing.id),
+    commit: () => {
+      if (!editingId) return true;
+      const err = validateStatusLabel(statuses, editLabel, editingId) ?? onUpdate(editingId, editLabel.trim(), editColor);
+      if (err) { setEditError(err); return false; }
+      setEditingId(null);
+      return true;
+    },
+    cancel: () => setEditingId(null),
+  });
 
   const deleting = statuses.find((s) => s.id === deleteId) ?? null;
   const targets = useMemo(
@@ -131,18 +148,18 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
           onChange={(e) => setNewColor(e.target.value)}
           aria-label="Цвет нового статуса"
         />
-        <input
+        <input data-field="statusNew"
           type="text"
           placeholder="Название нового статуса..."
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
           aria-label="Название нового статуса"
         />
-        <button type="submit" className="btn-accent">
+        <button type="submit" className="btn-accent" disabled={Boolean(validateStatusLabel(statuses, newLabel))}>
           + Добавить статус
         </button>
       </form>
-      {addError && <p className="form-error-text">{addError}</p>}
+{(addError || (newLabel.length > 0 && validateStatusLabel(statuses, newLabel))) && <p className="crm-field-error" role="alert">{addError || validateStatusLabel(statuses, newLabel)}</p>}
 
       <div className="settings-list">
         <div className="settings-list-head">Порядок, цвет и название ({statuses.length})</div>
@@ -160,19 +177,19 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
                     onChange={(e) => setEditColor(e.target.value)}
                     aria-label="Цвет статуса"
                   />
-                  <input
+                  <input data-field="statusEdit"
                     type="text"
                     value={editLabel}
                     onChange={(e) => setEditLabel(e.target.value)}
                     aria-label="Название статуса"
                   />
-                  <button type="button" className="btn-primary btn-xs" onClick={saveEdit}>
+                  <button type="button" className="btn-primary btn-xs" disabled={!editLabel.trim() || Boolean(validateStatusLabel(statuses, editLabel, s.id)) || (editLabel === s.label && editColor === s.color)} onClick={saveEdit}>
                     Сохранить
                   </button>
                   <button type="button" className="btn-secondary btn-xs" onClick={() => setEditingId(null)}>
                     Отмена
                   </button>
-                  {editError && <p className="form-error-text">{editError}</p>}
+                  {(editError || validateStatusLabel(statuses, editLabel, s.id)) && <p className="crm-field-error" role="alert">{editError || validateStatusLabel(statuses, editLabel, s.id)}</p>}
                 </div>
               ) : (
                 <>
@@ -227,59 +244,38 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
       </div>
 
       {deleteId && deleting && (
-        <div className="modal-backdrop status-delete-backdrop" onClick={() => setDeleteId(null)}>
-          <div
-            className="modal-card category-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="status-delete-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-header">
-              <h2 id="status-delete-title">Удалить статус?</h2>
-              <button type="button" className="modal-close" onClick={() => setDeleteId(null)} aria-label="Закрыть">
-                ✕
-              </button>
-            </div>
-            <div className="modal-body">
-              {deleteBlockReason(kind, statuses, deleteId) ? (
-                <p className="form-error-text">{deleteBlockReason(kind, statuses, deleteId)}</p>
-              ) : (
-                <div className="category-delete-copy">
-                  <p>
-                    Статус <strong>«{deleting.label}»</strong> будет удалён.
-                  </p>
-                  <p>
-                    Сейчас в нём {countText(countFor(deleteId))}. Записи и документы не удаляются — выберите, куда их перевести.
-                  </p>
-                  <label className="field-label">
-                    Перевести в статус
-                    <select value={transferTo} onChange={(e) => setTransferTo(e.target.value)}>
-                      {targets.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              )}
-              {deleteError && !deleteBlockReason(kind, statuses, deleteId) && (
-                <p className="form-error-text">{deleteError}</p>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setDeleteId(null)}>
-                Отмена
-              </button>
-              {!deleteBlockReason(kind, statuses, deleteId) && (
-                <button type="button" className="btn-danger" onClick={confirmDelete}>
-                  Удалить статус
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          kind={deleteBlockReason(kind, statuses, deleteId) ? 'blocked' : 'delete'}
+          title={deleteBlockReason(kind, statuses, deleteId)
+            ? 'Нельзя удалить статус «' + deleting.label + '»'
+            : 'Удалить статус «' + deleting.label + '»?'}
+          description={deleteBlockReason(kind, statuses, deleteId) ?? (
+            'Сейчас в нём ' + countText(countFor(deleteId)) + '. Записи и документы не удаляются — выберите статус, в который их перевести. Если в новом статусе меняется списание со склада, остатки будут пересчитаны.'
+          )}
+          choice={deleteBlockReason(kind, statuses, deleteId) ? undefined : {
+            label: 'Перевести в статус',
+            value: transferTo,
+            required: true,
+            options: targets.map((st) => ({ value: st.id, label: st.label })),
+          }}
+          onResolve={(result, choice) => {
+            if (result !== 'confirm') {
+              setDeleteId(null);
+              return;
+            }
+            const target = choice || transferTo;
+            const blocked = deleteBlockReason(kind, statuses, deleteId);
+            if (blocked || !target || target === deleteId) {
+              notify(blocked ?? 'Выберите статус, в который перевести документы', { tone: 'error' });
+              setDeleteId(null);
+              return;
+            }
+            trackUndo('Удалено: статус «' + deleting.label + '»');
+            const err = onDelete(deleteId, target);
+            if (err) notify(err, { tone: 'error' });
+            setDeleteId(null);
+          }}
+        />
       )}
     </div>
   );

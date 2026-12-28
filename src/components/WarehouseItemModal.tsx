@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
 import {
   CrmSettings,
   ItemType,
@@ -13,6 +14,7 @@ import {
   formatQty,
 } from '../types';
 import { calcMarkupPrice, generateItemPricesByType } from '../logic/settings';
+import { Tabs } from './Tabs';
 
 interface WarehouseItemModalProps {
   open: boolean;
@@ -55,6 +57,25 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
     }
   }, [open, item]);
 
+    const itemErrors = {
+    name: Boolean(draft && !draft.name.trim()) && 'Укажите название товара.',
+    stockQty: Boolean(draft && (!Number.isFinite(draft.stockQty) || draft.stockQty < 0)) && 'Остаток должен быть числом не меньше 0.',
+    minStock: Boolean(draft && (!Number.isFinite(draft.minStock) || draft.minStock < 0)) && 'Минимальный остаток не может быть отрицательным.',
+    purchasePrice: Boolean(draft && (!Number.isFinite(draft.purchasePrice) || draft.purchasePrice < 0)) && 'Цена закупки не может быть отрицательной.',
+    salePrice: Boolean(draft && (!Number.isFinite(draft.salePrice) || draft.salePrice < 0)) && 'Розничная цена не может быть отрицательной.',
+  };
+  const guard = useUnsavedChanges({
+    id: 'warehouse-item',
+    open: open && Boolean(item),
+    session: item?.id,
+    name: isNew ? 'Новый товар' : (item?.name ?? 'Товар'),
+    value: draft,
+    errors: itemErrors,
+    save: () => handleSubmit(),
+    close: onClose,
+    onInvalid: () => setActiveTab('main'),
+  });
+
   if (!open || !draft) return null;
 
   const itemLots = stockLots
@@ -62,21 +83,20 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
     .slice()
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = (): boolean => {
     if (!draft.name.trim()) {
       setFormError('Не сохранено: укажите название позиции.');
       setActiveTab('main');
-      return;
+      return false;
     }
     if (!Number.isFinite(draft.stockQty)) {
       setFormError('Не сохранено: проверьте остаток.');
       setActiveTab('main');
-      return;
+      return false;
     }
     if (draft.purchasePrice < 0 || draft.salePrice < 0 || draft.minStock < 0) {
       setFormError('Не сохранено: цены и минимальный остаток не могут быть отрицательными.');
-      return;
+      return false;
     }
     setFormError(null);
     onSave({
@@ -87,6 +107,7 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
       manufacturer: draft.manufacturer.trim() || 'ГАЗ',
       warehouse: draft.warehouse.trim() || 'Основной склад',
     });
+    return true;
   };
 
   const handleAutoMarkup = () => {
@@ -100,40 +121,28 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
       <div className="modal-card modal-lg" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>{isNew ? 'Новая позиция склада' : `Товар: ${draft.name}`}</h2>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="Закрыть">
+          <button type="button" className="modal-close" onClick={guard.close} aria-label="Закрыть">
             ✕
           </button>
         </div>
 
-        <div className="wo-tabs" style={{ padding: '0 20px', borderBottom: '1px solid var(--border)' }}>
-          <button
-            type="button"
-            className={`wo-tab ${activeTab === 'main' ? 'active' : ''}`}
-            onClick={() => setActiveTab('main')}
-          >
-            Основная
-          </button>
-          <button
-            type="button"
-            className={`wo-tab ${activeTab === 'prices' ? 'active' : ''}`}
-            onClick={() => setActiveTab('prices')}
-          >
-            Настройка цен ({priceTypes.length})
-          </button>
-          <button
-            type="button"
-            className={`wo-tab ${activeTab === 'lots' ? 'active' : ''}`}
-            onClick={() => setActiveTab('lots')}
-          >
-            Журнал поступлений / FIFO ({itemLots.length})
-          </button>
-        </div>
+        <Tabs<ItemModalTab>
+          variant="modal"
+          ariaLabel="Разделы карточки товара"
+          value={activeTab}
+          onChange={setActiveTab}
+          items={[
+            { id: 'main', label: 'Основная' },
+            { id: 'prices', label: 'Настройка цен', count: priceTypes.length },
+            { id: 'lots', label: 'Журнал поступлений / FIFO', count: itemLots.length },
+          ]}
+        />
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={(e) => { e.preventDefault(); void guard.save(); }} noValidate>
           <div className="modal-body">
             {formError && <div className="form-error-banner">{formError}</div>}
 
@@ -142,7 +151,7 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
                 <div className="form-grid-2">
                   <label className="form-field full-span">
                     <span>Название *</span>
-                    <input
+                    <input data-field="name"
                       type="text"
                       value={draft.name}
                       onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -246,7 +255,7 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
 
                   <label className="form-field">
                     <span>Текущий остаток</span>
-                    <input
+                    <input data-field="stockQty"
                       type="number"
                       step="0.1"
                       value={draft.stockQty}
@@ -256,7 +265,7 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
 
                   <label className="form-field">
                     <span>Мин. остаток (для «Требуется заказать»)</span>
-                    <input
+                    <input data-field="minStock"
                       type="number"
                       step="0.1"
                       min={0}
@@ -267,7 +276,7 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
 
                   <label className="form-field">
                     <span>Цена закупки (₽)</span>
-                    <input
+                    <input data-field="purchasePrice"
                       type="number"
                       step="1"
                       min={0}
@@ -278,7 +287,7 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
 
                   <label className="form-field">
                     <span>Розничная цена (₽)</span>
-                    <input
+                    <input data-field="salePrice"
                       type="number"
                       step="1"
                       min={0}
@@ -415,40 +424,20 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
           <div className="modal-footer">
             <div>
               {!isNew && onDelete && (
-                confirmDelete ? (
-                  <span className="confirm-delete-row">
-                    <span>Переместить в корзину?</span>
-                    <button
-                      type="button"
-                      className="btn-danger-sm"
-                      onClick={() => onDelete(draft.id)}
-                    >
-                      Да, в корзину
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost-sm"
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      Отмена
-                    </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-danger-outline"
-                    onClick={() => setConfirmDelete(true)}
-                  >
-                    В корзину
-                  </button>
-                )
+                <button
+                  type="button"
+                  className="btn-danger-outline"
+                  onClick={() => onDelete(draft.id)}
+                >
+                  В корзину
+                </button>
               )}
             </div>
             <div className="modal-footer-actions">
-              <button type="button" className="btn-secondary" onClick={onClose}>
+              <button type="button" className="btn-secondary" onClick={guard.close}>
                 Отмена
               </button>
-              <button type="submit" className="btn-primary">
+              <button type="submit" className="btn-primary" disabled={!guard.canSave}>
                 Сохранить
               </button>
             </div>

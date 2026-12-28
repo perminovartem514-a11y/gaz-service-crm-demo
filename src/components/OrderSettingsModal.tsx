@@ -1,4 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
+import { SettingsDraftContext, InlineEditApi, useSettingsInlineEdit } from './settingsDraftContext';
+import { useConfirm, countLabel } from './ConfirmDialog';
+import type { CrmState } from '../types';
 import {
   AutoRecommendationRule,
   CalendarSettings,
@@ -50,6 +54,7 @@ interface OrderSettingsModalProps {
   initialSection?: SettingsLeftSection;
   settings: CrmSettings;
   clients: ClientRecord[];
+  crmData?: CrmState;
   onClose: () => void;
   onUpdateSettings: (next: CrmSettings) => void;
   onAddVehicleToFirstClient?: (model: string, plate: string, vin: string, year: string) => void;
@@ -89,11 +94,15 @@ function computeSoftBg(hex: string): string {
   return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`;
 }
 
-export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
+const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: React.ReactNode; draftRoot?: Record<string, string>; requestClose?: () => void }> = ({
+  draftUi,
+  draftRoot,
+  requestClose,
   open,
   initialSection,
   settings,
   clients,
+  crmData,
   onClose,
   onUpdateSettings,
   onAddVehicleToFirstClient,
@@ -159,6 +168,45 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
   const [newVehPlate, setNewVehPlate] = useState('');
   const [newVehYear, setNewVehYear] = useState('2023');
 
+    const { ask: askSetting, trackUndo: trackSettingUndo } = useConfirm();
+  const settingsDraftContext = React.useContext(SettingsDraftContext);
+  const latestSettings = useRef(settings);
+  latestSettings.current = settings;
+  const usage = (count: (crm: CrmState) => number, where: string): string | undefined => {
+    if (!crmData) return undefined;
+    const n = count(crmData);
+    return n > 0
+      ? "Используется в " + where + ": " + n + ". Сначала измените связанные записи, чтобы не нарушить их историю."
+      : undefined;
+  };
+  const removeSetting = async (o: { title: string; name: string; description: string; blocked?: string; patch: Partial<CrmSettings> }) => {
+    if (o.blocked) {
+      await askSetting({ kind: "blocked", title: "Нельзя удалить «" + o.name + "»", description: o.blocked });
+      return;
+    }
+    const res = await askSetting({ title: o.title, description: o.description });
+    if (res.result !== "confirm") return;
+    if (settingsDraftContext?.removeDraft) {
+      settingsDraftContext.removeDraft(o.name, o.patch as Record<string, unknown>);
+      return;
+    }
+    trackSettingUndo("Удалено: «" + o.name + "»");
+    onUpdateSettings({ ...latestSettings.current, ...o.patch });
+  };
+
+    const editedPost = settings.posts.find((p) => p.id === editingPostId);
+  useSettingsInlineEdit({
+    dirty: Boolean(editedPost && (editPostName !== editedPost.name || editPostMaster !== editedPost.master)),
+    valid: !editedPost || Boolean(editPostName.trim()),
+    commit: () => {
+      if (!editedPost) return true;
+      if (!editPostName.trim()) return false;
+      handleSavePostEdit(editedPost.id);
+      return true;
+    },
+    cancel: () => setEditingPostId(null),
+  });
+
   if (!open) return null;
 
   const update = (patch: Partial<CrmSettings>) => {
@@ -193,8 +241,24 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
   };
 
   const handleDeletePost = (id: number) => {
-    if (settings.posts.length <= 1) return;
-    update({ posts: settings.posts.filter((p) => p.id !== id) });
+    const post = settings.posts.find((p) => p.id === id);
+    if (!post) return;
+    const linked = crmData
+      ? crmData.bookings.filter((b) => b.postId === id).length +
+        crmData.workOrders.filter((w) => w.postId === id).length +
+        crmData.staff.filter((m) => !m.deleted && m.postId === id).length
+      : 0;
+    void removeSetting({
+      title: 'Удалить пост «' + post.name + '»?',
+      name: post.name,
+      blocked: settings.posts.length <= 1
+        ? 'Нельзя удалить последний пост. В календаре должен остаться хотя бы один пост.'
+        : linked
+          ? 'С этим постом связаны записи, заказ-наряды или сотрудники: ' + linked + '. Сначала перенесите их на другой пост.'
+          : undefined,
+      description: 'Пост исчезнет из календаря. Связанных записей у него нет.',
+      patch: { posts: settings.posts.filter((p) => p.id !== id) },
+    });
   };
 
   /* --- Statuses handlers --- */
@@ -289,11 +353,11 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
   );
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" {...draftRoot} onClick={(e) => { if (e.target === e.currentTarget) (requestClose ?? onClose)(); }}>
       <div className="settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="settings-modal-header">
           <h2>Настройки</h2>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="Закрыть">
+          <button type="button" className="modal-close" onClick={requestClose ?? onClose} aria-label="Закрыть">
             ✕
           </button>
         </div>
@@ -357,7 +421,7 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                           <div key={p.id} className="settings-list-row">
                             {editingPostId === p.id ? (
                               <div className="settings-edit-inline">
-                                <input
+                                <input data-field="postEdit"
                                   type="text"
                                   value={editPostName}
                                   onChange={(e) => setEditPostName(e.target.value)}
@@ -367,11 +431,7 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                                   value={editPostMaster}
                                   onChange={(e) => setEditPostMaster(e.target.value)}
                                 />
-                                <button
-                                  type="button"
-                                  className="btn-primary btn-xs"
-                                  onClick={() => handleSavePostEdit(p.id)}
-                                >
+                                <button type="button" className="btn-primary btn-xs" disabled={!editPostName.trim() || (editPostName === p.name && editPostMaster === p.master)} onClick={() => handleSavePostEdit(p.id)}>
                                   Сохранить
                                 </button>
                                 <button
@@ -381,6 +441,7 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                                 >
                                   Отмена
                                 </button>
+                                {!editPostName.trim() && <span className="crm-field-error" role="alert">Укажите название поста.</span>}
                               </div>
                             ) : (
                               <>
@@ -406,7 +467,7 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                                     className="icon-action-btn danger"
                                     title="Удалить"
                                     disabled={settings.posts.length <= 1}
-                                    onClick={() => handleDeletePost(p.id)}
+                                    data-delete-action="OrderSettingsModal" onClick={() => handleDeletePost(p.id)}
                                   >
                                     ✕
                                   </button>
@@ -488,9 +549,13 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                               type="button"
                               className="icon-action-btn danger"
                               title="Удалить"
-                              onClick={() =>
-                                update({ adSources: settings.adSources.filter((x) => x !== ad) })
-                              }
+                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+  title: "Удалить рекламный источник «" + ad + "»?",
+  name: ad,
+  blocked: usage((crm) => crm.workOrders.filter((w) => w.adSource === ad).length, "заказ-нарядах"),
+  description: "Источник больше не будет доступен при создании заказ-нарядов.",
+  patch: { adSources: settings.adSources.filter((x) => x !== ad) },
+})}
                             >
                               ✕
                             </button>
@@ -522,11 +587,13 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                               type="button"
                               className="icon-action-btn danger"
                               title="Удалить"
-                              onClick={() =>
-                                update({
-                                  complexities: settings.complexities.filter((x) => x !== c),
-                                })
-                              }
+                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+  title: "Удалить сложность работ «" + c + "»?",
+  name: c,
+  blocked: usage((crm) => crm.workOrders.filter((w) => w.complexity === c).length + crm.services.filter((s) => s.complexity === c).length, "заказ-нарядах и услугах"),
+  description: "Эта сложность больше не будет доступна для выбора.",
+  patch: { complexities: settings.complexities.filter((x) => x !== c) },
+})}
                             >
                               ✕
                             </button>
@@ -585,13 +652,17 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                               type="button"
                               className="icon-action-btn danger"
                               title="Удалить"
-                              onClick={() =>
-                                update({
-                                  discountCards: settings.discountCards.filter(
-                                    (c) => c.id !== card.id
-                                  ),
-                                })
-                              }
+                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+  title: "Удалить дисконтную карту «" + card.name + "»?",
+  name: card.name,
+  blocked: usage((crm) =>
+    crm.clients.filter((c) => c.discountCardId === card.id).length +
+    crm.workOrders.filter((w) => w.discountCard === card.name || w.discountCard === card.id).length +
+    crm.sales.filter((s) => s.discountCard === card.name || s.discountCard === card.id).length,
+    "карточках контрагентов, заказ-нарядах и продажах"),
+  description: "Карта больше не будет доступна для назначения скидок.",
+  patch: { discountCards: settings.discountCards.filter((c) => c.id !== card.id) },
+})}
                             >
                               ✕
                             </button>
@@ -751,7 +822,7 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                 <div className="form-grid-2" style={{ marginTop: 12 }}>
                   <label className="form-field">
                     <span>Название организации</span>
-                    <input type="text" value={settings.companyName} onChange={(e) => update({ companyName: e.target.value })} />
+                    <input data-field="companyName" type="text" value={settings.companyName} onChange={(e) => update({ companyName: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>ИНН / КПП</span>
@@ -908,7 +979,12 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                         <button
                           type="button"
                           className="icon-action-btn danger"
-                          onClick={() => update({ autoRecommendationRules: rules.filter((x) => x.id !== r.id) })}
+                          data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+  title: "Удалить правило авторекомендаций «" + r.name + "»?",
+  name: r.name,
+  description: "Новые рекомендации по этому правилу создаваться не будут. Уже созданные рекомендации останутся.",
+  patch: { autoRecommendationRules: rules.filter((x) => x.id !== r.id) },
+})}
                         >
                           ✕
                         </button>
@@ -1089,7 +1165,13 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                           <button
                             type="button"
                             className="icon-action-btn danger"
-                            onClick={() => update({ warehouses: warehouses.filter((x) => x !== w) })}
+                            data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+  title: "Удалить склад «" + w + "»?",
+  name: w,
+  blocked: usage((crm) => crm.warehouse.filter((i) => i.warehouse === w).length, "карточках товаров"),
+  description: "Склад будет удалён из списка складов.",
+  patch: { warehouses: warehouses.filter((x) => x !== w) },
+})}
                           >
                             ✕
                           </button>
@@ -1157,7 +1239,19 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                             <button
                               type="button"
                               className="icon-action-btn danger"
-                              onClick={() => update({ priceTypes: priceTypes.filter((x) => x.id !== pt.id) })}
+                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+  title: "Удалить тип цены «" + pt.name + "»?",
+  name: pt.name,
+  blocked: pt.isDefault
+    ? "Это тип цены по умолчанию. Сначала назначьте другой тип цены по умолчанию."
+    : usage((crm) =>
+        crm.workOrders.filter((w) => w.priceTypeId === pt.id).length +
+        crm.sales.filter((s) => s.priceTypeId === pt.id).length +
+        crm.clients.reduce((n, c) => n + (c.contracts ?? []).filter((ct) => ct.salePriceTypeId === pt.id || ct.purchasePriceTypeId === pt.id).length, 0),
+        "заказ-нарядах, продажах и договорах"),
+  description: "Тип цены больше не будет доступен для выбора.",
+  patch: { priceTypes: priceTypes.filter((x) => x.id !== pt.id) },
+})}
                             >
                               ✕
                             </button>
@@ -1216,7 +1310,12 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                         <button
                           type="button"
                           className="icon-action-btn danger"
-                          onClick={() => update({ markupRules: markupRules.filter((x) => x.id !== mr.id) })}
+                          data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+  title: "Удалить правило наценки «+" + mr.markupPct + "%»?",
+  name: "наценка +" + mr.markupPct + "%",
+  description: "Правило больше не будет применяться к расчёту цен. Уже сохранённые цены товаров не изменятся.",
+  patch: { markupRules: markupRules.filter((x) => x.id !== mr.id) },
+})}
                         >
                           ✕
                         </button>
@@ -1322,10 +1421,139 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
             )}
           </div>
         </div>
+        {draftUi}
       </div>
     </div>
   );
 };
+
+
+export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = (props) => {
+  if (!props.open) return null;
+  return <OrderSettingsDraft {...props} />;
+};
+
+const OrderSettingsDraft: React.FC<OrderSettingsModalProps> = (props) => {
+  const { notify } = useConfirm();
+  const [draft, setDraft] = useState<CrmSettings>(props.settings);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const persisted = useRef(props.settings);
+  const inline = useRef(new Map<string, InlineEditApi>());
+  const [inlineVersion, setInlineVersion] = useState(0);
+
+  useEffect(() => {
+    const prev = persisted.current;
+    const next = props.settings;
+    if (prev === next) return;
+    persisted.current = next;
+    const keys = new Set([...Object.keys(prev), ...Object.keys(next)]) as Set<keyof CrmSettings>;
+    const merged = { ...draftRef.current };
+    for (const key of keys) {
+      if (prev[key] !== next[key]) Object.assign(merged, { [key]: next[key] });
+    }
+    draftRef.current = merged;
+    setDraft(merged);
+  }, [props.settings]);
+
+  const context = React.useMemo(() => ({
+    register: (id: string, api: InlineEditApi | null) => {
+      if (api) inline.current.set(id, api);
+      else inline.current.delete(id);
+      setInlineVersion((v) => v + 1);
+    },
+    removeDraft: (name: string, patch: Record<string, unknown>) => {
+      const before = draftRef.current;
+      const after = { ...before, ...patch } as CrmSettings;
+      draftRef.current = after;
+      setDraft(after);
+      notify("Удалено: «" + name + "»", {
+        tone: "info",
+        duration: 6000,
+        undo: () => {
+          if (draftRef.current !== after) {
+            notify("Не удалось отменить: настройки изменились после удаления", { tone: "error" });
+            return;
+          }
+          draftRef.current = before;
+          setDraft(before);
+          notify("Удаление отменено, данные восстановлены");
+        },
+      });
+    },
+  }), [notify]);
+
+  const inlineApis = Array.from(inline.current.values());
+  const inlineDirty = inlineApis.some((a) => a.dirty);
+  const inlineValid = inlineApis.every((a) => !a.dirty || a.valid);
+  void inlineVersion;
+
+  const close = () => {
+    draftRef.current = props.settings;
+    props.onClose();
+  };
+
+  const guard = useUnsavedChanges({
+    id: "settings",
+    open: true,
+    name: "Настройки",
+    value: { draft, inlineDirty },
+    initial: { draft: props.settings, inlineDirty: false },
+    errors: {
+      companyName: !draft.companyName.trim() && "Укажите название компании.",
+      inline: !inlineValid && "Исправьте название в редактируемой строке настроек.",
+    },
+    save: () => {
+      for (const api of Array.from(inline.current.values())) {
+        if (api.dirty && !api.commit()) return false;
+      }
+      props.onUpdateSettings(draftRef.current);
+      notify("Сохранено: настройки CRM");
+      props.onClose();
+      return true;
+    },
+    close,
+  });
+
+  const deleteStatus = (id: string, transferTo: string): string | null => {
+    if (!props.onDeleteOrderStatus) return "Удаление недоступно";
+    const exists = props.settings.statuses.some((s) => s.id === id);
+    if (exists) {
+      const err = props.onDeleteOrderStatus(id, transferTo);
+      if (err) return err;
+    }
+    const next = { ...draftRef.current, statuses: draftRef.current.statuses.filter((s) => s.id !== id) };
+    draftRef.current = next;
+    setDraft(next);
+    return null;
+  };
+
+  return (
+    <SettingsDraftContext.Provider value={context}>
+      <OrderSettingsModalInner
+        {...props}
+        settings={draft}
+        onUpdateSettings={(next) => {
+          draftRef.current = next;
+          setDraft(next);
+        }}
+        onDeleteOrderStatus={deleteStatus}
+        requestClose={guard.close}
+        draftRoot={guard.rootProps}
+        draftUi={
+          <div className="modal-footer settings-draft-footer">
+            <span className="muted-cell">{guard.dirty ? "Есть несохранённые изменения" : "Изменений нет"}</span>
+            <div className="modal-footer-btns">
+              <button type="button" className="btn-outline" onClick={guard.close}>Отмена</button>
+              <button type="button" className="btn-primary" disabled={!guard.canSave} onClick={() => void guard.save()}>Сохранить</button>
+            </div>
+          </div>
+        }
+      />
+    </SettingsDraftContext.Provider>
+  );
+};
+
 
 function pluralDocs(n: number): string {
   const abs = Math.abs(n) % 100;

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useUnsavedChanges } from './useUnsavedChanges';
 import { CrmSettings, ServiceItem, StaffMember, WarehouseItem, formatMoney, makeId } from '../types';
 import { escapeCsvCell } from '../logic/reports';
 import { ServiceItemModal } from './ServiceItemModal';
@@ -23,7 +24,7 @@ interface ServicesTabProps {
   onRenameCategory: (path: string, newName: string) => string | null;
   onDeleteCategory: (path: string) => string | null;
   onSaveService: (service: ServiceItem, isNew: boolean) => void;
-  onDeleteService: (serviceId: string) => void;
+  onDeleteService: (serviceId: string) => void | Promise<boolean>;
   onMergeServices: (sourceId: string, targetId: string) => void;
 }
 
@@ -165,6 +166,27 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
       linkedServiceIds: [],
     });
   };
+
+    const [categorySaveError, setCategorySaveError] = useState('');
+  const categoryGuard = useUnsavedChanges({
+    id: 'services-category',
+    open: catModalOpen,
+    name: 'Новая категория',
+    value: newCatName,
+    initial: '',
+    errors: {
+      category: categorySaveError || (!newCatName.trim() ? 'Укажите название категории.' : categories.some((c) => c.trim().toLowerCase() === newCatName.trim().toLowerCase()) ? 'Категория с таким названием уже существует.' : ''),
+    },
+    save: () => {
+      const err = onAddCategory(newCatName.trim(), null);
+      if (err) { setCategorySaveError(err); return false; }
+      setCategorySaveError('');
+      setNewCatName('');
+      setCatModalOpen(false);
+      return true;
+    },
+    close: () => { setNewCatName(''); setCategorySaveError(''); setCatModalOpen(false); },
+  });
 
   return (
     <div className="tab-page">
@@ -468,41 +490,36 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
       )}
 
       {catModalOpen && (
-        <div className="modal-backdrop" onClick={() => setCatModalOpen(false)}>
+        <div className="modal-backdrop" {...categoryGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) categoryGuard.close(); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новая категория услуг</h2>
-              <button type="button" className="modal-close" onClick={() => setCatModalOpen(false)}>
+              <button type="button" className="modal-close" onClick={categoryGuard.close}>
                 ✕
               </button>
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Название категории
-                <input
+                <input data-field="category"
                   type="text"
                   value={newCatName}
                   placeholder="Например: Рулевое управление"
-                  onChange={(e) => setNewCatName(e.target.value)}
+                  onChange={(e) => { setNewCatName(e.target.value); setCategorySaveError(''); }}
                 />
               </label>
             </div>
             <div className="modal-footer">
               <span />
               <div className="modal-footer-btns">
-                <button type="button" className="btn-outline" onClick={() => setCatModalOpen(false)}>
+                <button type="button" className="btn-outline" onClick={categoryGuard.close}>
                   Закрыть
                 </button>
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!newCatName.trim()}
-                  onClick={() => {
-                    const err = onAddCategory(newCatName.trim(), null);
-                    if (err) return;
-                    setNewCatName('');
-                    setCatModalOpen(false);
-                  }}
+                  disabled={!categoryGuard.canSave}
+                  onClick={() => void categoryGuard.save()}
                 >
                   Сохранить
                 </button>
@@ -527,8 +544,9 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
             setEditing(null);
           }}
           onDelete={(id) => {
-            onDeleteService(id);
-            setEditing(null);
+            void Promise.resolve(onDeleteService(id)).then((deleted) => {
+              if (deleted !== false) setEditing(null);
+            });
           }}
           onMerge={(srcId, dstId) => {
             onMergeServices(srcId, dstId);
