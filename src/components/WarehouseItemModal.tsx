@@ -221,7 +221,7 @@ export const WarehouseItemModal: React.FC<WarehouseItemModalProps> = ({
                       value={draft.unit}
                       onChange={(e) => setDraft({ ...draft, unit: e.target.value as UnitType })}
                     >
-                      {UNIT_TYPES.map((u) => (
+                      {(effectiveSettings.units && effectiveSettings.units.length > 0 ? effectiveSettings.units : UNIT_TYPES).map((u) => (
                         <option key={u} value={u}>
                           {u}
                         </option>

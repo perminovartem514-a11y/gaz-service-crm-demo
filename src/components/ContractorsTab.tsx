@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import { isColumnVisible } from '../logic/appSettings';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { useDraftRemoval } from './useDraftRemoval';
 import {
@@ -81,6 +82,15 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
     kind: false,
     inn: false,
   });
+
+  useEffect(() => {
+    if (!settings) return;
+    setVisibleCols((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(next)) next[key] = isColumnVisible(settings, 'clients', key);
+      return next;
+    });
+  }, [settings]);
 
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [newCatName, setNewCatName] = useState('');
@@ -169,7 +179,7 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
     const rows = filtered.map((c) =>
       [
         c.category || 'Клиенты',
-        inferCounterpartyKind(c) === 'company' ? 'Юр.лицо' : 'Физ.лицо',
+        (settings?.counterpartyTypes ?? []).find((t) => t.id === inferCounterpartyKind(c))?.name ?? (inferCounterpartyKind(c) === 'company' ? 'Юр.лицо' : 'Физ.лицо'),
         c.name,
         c.vehicles.map((v) => v.model).join(', '),
         c.vehicles.map((v) => v.plate).join(', '),
@@ -365,8 +375,8 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
               onChange={(e) => setKindFilter(e.target.value as CounterpartyKind | 'all')}
             >
               <option value="all">Все типы</option>
-              <option value="person">Физ.лицо</option>
-              <option value="company">Юр.лицо</option>
+              <option value="person">{(settings?.counterpartyTypes ?? []).find((t) => t.id === 'person')?.name ?? 'Физ.лицо'}</option>
+              <option value="company">{(settings?.counterpartyTypes ?? []).find((t) => t.id === 'company')?.name ?? 'Юр.лицо'}</option>
             </select>
           </div>
 
@@ -415,7 +425,7 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                       )}
                       {visibleCols.phone && <td className="mono">{c.phone || '—'}</td>}
                       {visibleCols.kind && (
-                        <td>{inferCounterpartyKind(c) === 'company' ? 'Юр.лицо' : 'Физ.лицо'}</td>
+                        <td>{(settings?.counterpartyTypes ?? []).find((t) => t.id === inferCounterpartyKind(c))?.name ?? (inferCounterpartyKind(c) === 'company' ? 'Юр.лицо' : 'Физ.лицо')}</td>
                       )}
                       {visibleCols.inn && <td className="mono">{c.inn || '—'}</td>}
                       <td className="num row-actions-cell">
@@ -502,30 +512,19 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
               {/* TAB 1: ОСНОВНАЯ (Физ.лицо / Юр.лицо) */}
               {cardTab === 'main' && (
                 <div>
-                  <div className="radio-switch-row">
-                    <label className="radio-pill">
-                      <input
-                        type="radio"
-                        name="cpKind"
-                        checked={editing.data.kind !== 'company'}
-                        onChange={() =>
-                          setEditing({ ...editing, data: { ...editing.data, kind: 'person' } })
-                        }
-                      />
-                      <span>Физ.лицо</span>
-                    </label>
-                    <label className="radio-pill">
-                      <input
-                        type="radio"
-                        name="cpKind"
-                        checked={editing.data.kind === 'company'}
-                        onChange={() =>
-                          setEditing({ ...editing, data: { ...editing.data, kind: 'company' } })
-                        }
-                      />
-                      <span>Юр.лицо</span>
-                    </label>
-                  </div>
+                  <label className="field-label">
+                    Тип контрагента
+                    <select
+                      value={editing.data.kind ?? 'person'}
+                      onChange={(e) =>
+                        setEditing({ ...editing, data: { ...editing.data, kind: e.target.value } })
+                      }
+                    >
+                      {(settings?.counterpartyTypes ?? [{ id: 'person', name: 'Физ.лицо' }, { id: 'company', name: 'Юр.лицо' }]).map((t) => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  </label>
 
                   <div className="form-grid-3">
                     <label className="field-label">

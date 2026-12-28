@@ -174,15 +174,15 @@ export const StaffTab: React.FC<StaffTabProps> = ({
       data: {
         id: makeId('st'),
         name: '',
-        role: 'Механик',
+        role: effSettings.positions?.[0] || 'Механик',
         phone: '',
-        defaultSalaryPercent: 35,
+        defaultSalaryPercent: effSettings.salaryDefaults?.percent ?? 35,
         systemAccess: 'denied',
         accessRole: 'Механик',
-        salaryScheme: 'percent',
-        fixedSalary: 2000,
-        hourlyRate: 600,
-        baseSalary: 45000,
+        salaryScheme: effSettings.salaryDefaults?.scheme ?? 'percent',
+        fixedSalary: effSettings.salaryDefaults?.fixedSalary ?? 2000,
+        hourlyRate: effSettings.salaryDefaults?.hourlyRate ?? 600,
+        baseSalary: effSettings.salaryDefaults?.baseSalary ?? 45000,
         passport: { seriesNumber: '', issuedBy: '', issueDate: '', issuePlace: '' },
       },
     });
@@ -715,11 +715,17 @@ setPayoutModal(false);
                       Должность
                       <input
                         type="text"
+                        list="staff-positions"
                         value={editing.data.role}
                         onChange={(e) =>
                           setEditing({ ...editing, data: { ...editing.data, role: e.target.value } })
                         }
                       />
+                      <datalist id="staff-positions">
+                        {(effSettings.positions ?? []).map((pos) => (
+                          <option key={pos} value={pos} />
+                        ))}
+                      </datalist>
                     </label>
                     <label className="field-label">
                       Телефон

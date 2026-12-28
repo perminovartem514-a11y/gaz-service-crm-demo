@@ -13,6 +13,7 @@ import {
 import { collectTasksFromOrders, mirrorTasksIntoOrders } from './tasks';
 import { inferCounterpartyKind } from './sales';
 import { buildInitialStockLots } from './inventory';
+import { migrateSettings } from './appSettings';
 import {
   DEFAULT_CUSTOMER_ORDER_STATUSES,
   DEFAULT_SALE_STATUSES,
@@ -130,10 +131,10 @@ export function validateImportedState(raw: unknown): ImportValidationResult {
   }
   const obj = raw as Record<string, unknown>;
   const ver = obj.schemaVersion;
-  if (ver !== 1 && ver !== 2 && ver !== 3 && ver !== 4 && ver !== 5) {
+  if (ver !== 1 && ver !== 2 && ver !== 3 && ver !== 4 && ver !== 5 && ver !== 6) {
     return {
       ok: false,
-      error: `Неподдерживаемая версия файла бэкапа (schemaVersion: ${String(ver)}). Ожидается 1–5.`,
+      error: `Неподдерживаемая версия файла бэкапа (schemaVersion: ${String(ver)}). Ожидается 1–6.`,
     };
   }
 
@@ -215,7 +216,7 @@ export function validateImportedState(raw: unknown): ImportValidationResult {
     : defaults.discountCards;
 
   const state: CrmState = {
-    schemaVersion: 5,
+    schemaVersion: 6,
     bookings: rawBookings,
     workOrders: syncedOrders,
     warehouse,
@@ -237,7 +238,7 @@ export function validateImportedState(raw: unknown): ImportValidationResult {
     serviceCategories: Array.isArray(obj.serviceCategories) ? (obj.serviceCategories as string[]) : undefined,
     contractorCategories: Array.isArray(obj.contractorCategories) ? (obj.contractorCategories as string[]) : undefined,
     tasks,
-    settings: {
+    settings: migrateSettings({
       ...defaults,
       ...rawSettings,
       companyName: rawSettings.companyName || defaults.companyName,
@@ -273,7 +274,7 @@ export function validateImportedState(raw: unknown): ImportValidationResult {
         Array.isArray(rawSettings.autoRecommendationRules) && rawSettings.autoRecommendationRules.length > 0
           ? rawSettings.autoRecommendationRules
           : defaults.autoRecommendationRules,
-    },
+    }),
   };
 
   return { ok: true, state };

@@ -17,6 +17,7 @@ import {
   buildDefaultSettings,
 } from '../types';
 import { clampNonNegative, clampPct, roundMoney } from './math';
+import { applyPriceRounding } from './appSettings';
 
 export const COMPLETED_STATUS_IDS: ReadonlySet<StatusId> = new Set<StatusId>([
   'completed_paid',
@@ -35,13 +36,13 @@ export function isCompletedStatus(status: StatusId): boolean {
 /**
  * Splus «Проценка»: рассчитывает розничную цену по диапазонам закупочной цены.
  */
-export function calcMarkupPrice(purchasePrice: number, rules: MarkupRule[] | undefined): number {
+export function calcMarkupPrice(purchasePrice: number, rules: MarkupRule[] | undefined, rounding?: CrmSettings['priceRounding']): number {
   const base = clampNonNegative(purchasePrice);
   if (base <= 0) return 0;
   const list = rules && rules.length > 0 ? rules : buildDefaultSettings().markupRules ?? [];
   const matched = list.find((r) => base >= r.priceFrom && base <= r.priceTo);
   const markupPct = matched ? matched.markupPct : 35;
-  return roundMoney(base * (1 + markupPct / 100));
+  return applyPriceRounding(base * (1 + markupPct / 100), rounding);
 }
 
 /**
@@ -55,17 +56,17 @@ export function resolveItemPriceByType(
   const priceTypes = settings.priceTypes ?? buildDefaultSettings().priceTypes ?? [];
   const targetId = priceTypeId || priceTypes.find((p) => p.isDefault)?.id || 'pt-retail';
   if (item.pricesByType && Number.isFinite(item.pricesByType[targetId])) {
-    return roundMoney(clampNonNegative(item.pricesByType[targetId]));
+    return applyPriceRounding(clampNonNegative(item.pricesByType[targetId]), settings.priceRounding);
   }
   const pt = priceTypes.find((p) => p.id === targetId);
-  if (!pt) return roundMoney(item.salePrice);
+  if (!pt) return applyPriceRounding(item.salePrice, settings.priceRounding);
   if (pt.id === 'pt-purchase' || pt.markupPct === 0) {
-    return roundMoney(item.purchasePrice);
+    return applyPriceRounding(item.purchasePrice, settings.priceRounding);
   }
   if (pt.isDefault) {
-    return roundMoney(item.salePrice > 0 ? item.salePrice : calcMarkupPrice(item.purchasePrice, settings.markupRules));
+    return applyPriceRounding(item.salePrice > 0 ? item.salePrice : calcMarkupPrice(item.purchasePrice, settings.markupRules, settings.priceRounding), settings.priceRounding);
   }
-  return roundMoney(clampNonNegative(item.purchasePrice) * (1 + pt.markupPct / 100));
+  return applyPriceRounding(clampNonNegative(item.purchasePrice) * (1 + pt.markupPct / 100), settings.priceRounding);
 }
 
 /**
@@ -79,11 +80,11 @@ export function generateItemPricesByType(
   const result: Record<string, number> = {};
   for (const pt of priceTypes) {
     if (pt.id === 'pt-purchase' || pt.markupPct === 0) {
-      result[pt.id] = roundMoney(item.purchasePrice);
+      result[pt.id] = applyPriceRounding(item.purchasePrice, settings.priceRounding);
     } else if (pt.isDefault) {
-      result[pt.id] = calcMarkupPrice(item.purchasePrice, settings.markupRules);
+      result[pt.id] = calcMarkupPrice(item.purchasePrice, settings.markupRules, settings.priceRounding);
     } else {
-      result[pt.id] = roundMoney(clampNonNegative(item.purchasePrice) * (1 + pt.markupPct / 100));
+      result[pt.id] = applyPriceRounding(clampNonNegative(item.purchasePrice) * (1 + pt.markupPct / 100), settings.priceRounding);
     }
   }
   return result;
@@ -121,14 +122,14 @@ export function resolveServicePrice(
 ): number {
   if (complexity && service.priceByComplexity && Number.isFinite(service.priceByComplexity[complexity])) {
     const override = service.priceByComplexity[complexity];
-    if (override > 0) return roundMoney(override);
+    if (override > 0) return applyPriceRounding(override, settings.priceRounding);
   }
   const fixed = settings.fixedServicePrice !== false;
   if (!fixed && service.normHours > 0) {
     const rate = settings.normHourRate ?? 2200;
-    return roundMoney(service.normHours * rate);
+    return applyPriceRounding(service.normHours * rate, settings.priceRounding);
   }
-  return roundMoney(clampNonNegative(service.price));
+  return applyPriceRounding(clampNonNegative(service.price), settings.priceRounding);
 }
 
 /**

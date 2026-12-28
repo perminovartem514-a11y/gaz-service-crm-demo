@@ -953,10 +953,16 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                     <span>Марка и модель</span>
                     <input data-field="vehicleModel"
                       type="text"
+                      list="vehicle-models"
                       placeholder="ГАЗель Next / Валдай 33106"
                       value={draft.vehicleModel}
                       onChange={(e) => updateDraft({ vehicleModel: e.target.value })}
                     />
+                    <datalist id="vehicle-models">
+                      {(settings.vehicleModels ?? []).map((model) => (
+                        <option key={model} value={model} />
+                      ))}
+                    </datalist>
                   </label>
 
                   <label className="wo-field-box">
@@ -1026,10 +1032,16 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                     <span>Причина обращения</span>
                     <input data-field="appealReason"
                       type="text"
+                      list="appeal-reasons"
                       placeholder="Со слов клиента..."
                       value={draft.appealReason ?? ''}
                       onChange={(e) => updateDraft({ appealReason: e.target.value })}
                     />
+                    <datalist id="appeal-reasons">
+                      {(settings.appealReasons ?? []).map((reason) => (
+                        <option key={reason} value={reason} />
+                      ))}
+                    </datalist>
                   </label>
                 )}
 

@@ -62,7 +62,7 @@ import {
   renameCategory,
 } from './logic/categories';
 import { deleteBlockReason } from './logic/statusCatalog';
-import { ROLE_LABELS, canAccessSection } from './logic/settings';
+import { ROLE_LABELS, canAccessSection, canEditSection } from './logic/settings';
 import {
   CalendarIcon,
   ClientsIcon,
@@ -88,6 +88,9 @@ import { StaffTab } from './components/StaffTab';
 import { TasksTab } from './components/TasksTab';
 import { OrdersTab } from './components/OrdersTab';
 import { OrderSettingsModal, SettingsLeftSection } from './components/OrderSettingsModal';
+import { SettingsSection } from './components/SettingsSection';
+import { advanceNumbering, allocateDocNumber, setActiveDateFormat } from './logic/appSettings';
+import type { SettingsGroupId } from './logic/appSettings';
 import { BackupModal } from './components/BackupModal';
 
 const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
@@ -104,6 +107,7 @@ const NAV_ITEMS: { id: NavTab; label: string; icon: React.FC<{ active?: boolean 
   { id: 'staff', label: 'Сотрудники', icon: StaffIcon },
   { id: 'tasks', label: 'Задачник', icon: TasksIcon },
   { id: 'reports', label: 'Отчеты', icon: ReportsIcon },
+  { id: 'settings', label: 'Настройки', icon: OrdersIcon },
 ];
 
 function getMonthGrid(anchorISO: string): { date: string; inMonth: boolean; dayNum: number }[] {
@@ -157,7 +161,11 @@ function computeFreeSlots(dayBookings: Booking[]): FreeSlot[] {
   return slots;
 }
 
-function nextOrderNumber(orders: WorkOrder[]): string {
+function nextOrderNumber(orders: WorkOrder[], settings?: CrmSettings): string {
+  const rule = settings?.numbering?.workOrder;
+  if (rule) {
+    return allocateDocNumber(orders.map((o) => o.number), rule).number;
+  }
   const maxNum = orders.reduce((m, o) => {
     const n = parseInt(o.number.replace(/\D/g, ''), 10);
     return Number.isFinite(n) ? Math.max(m, n) : m;
@@ -168,7 +176,10 @@ function nextOrderNumber(orders: WorkOrder[]): string {
 export const App: React.FC = () => {
   const todayISO = useMemo(() => formatDateISO(new Date()), []);
   const [crm, setCrm] = useState<CrmState>(() => loadStateFromStorage(buildDemoState));
-  const [activeTab, setActiveTab] = useState<NavTab>('calendar');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    const start = loadStateFromStorage(buildDemoState).settings.interfaceSettings?.startSection;
+    return start && start !== 'settings' ? start : 'calendar';
+  });
   const [view, setView] = useState<CalendarView>('day');
   const [currentDate, setCurrentDate] = useState<string>(todayISO);
   const [search, setSearch] = useState('');
@@ -194,6 +205,7 @@ export const App: React.FC = () => {
   // Backup Modal state
   const [backupOpen, setBackupOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroupId | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsLeftSection>('general');
   const [settingsStatusFocus, setSettingsStatusFocus] = useState<'booking' | 'orders' | null>(null);
   const [showCalendarTasks, setShowCalendarTasks] = useState(false);
@@ -206,15 +218,28 @@ export const App: React.FC = () => {
   };
 
   const openSettings = (sec: SettingsLeftSection = 'general') => {
-    setSettingsSection(sec);
-    setSettingsStatusFocus(null);
-    setSettingsModalOpen(true);
+    const map: Partial<Record<SettingsLeftSection, SettingsGroupId>> = {
+      requisites: 'company',
+      general: 'services',
+      orders: 'orders',
+      calendar: 'calendar',
+      warehouse: 'warehouse',
+      staff: 'salary',
+      extra: 'directories',
+    };
+    setSettingsGroup(map[sec] ?? 'company');
+    void leaveAllForms(() => {
+      setActiveTab('settings');
+      setMobileMenuOpen(false);
+    });
   };
 
-  const openStatusSettings = (focus: 'booking' | 'orders') => {
-    setSettingsSection(focus === 'booking' ? 'calendar' : 'orders');
-    setSettingsStatusFocus(focus);
-    setSettingsModalOpen(true);
+  const openStatusSettings = (_focus: 'booking' | 'orders') => {
+    setSettingsGroup('statuses');
+    void leaveAllForms(() => {
+      setActiveTab('settings');
+      setMobileMenuOpen(false);
+    });
   };
 
   // Current time clock
@@ -234,6 +259,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     saveStateToStorage(crm);
   }, [crm]);
+
+  useEffect(() => {
+    const ui = crm.settings.interfaceSettings;
+    setActiveDateFormat(ui?.dateFormat);
+    const root = document.documentElement;
+    root.style.setProperty('--crm-accent', ui?.accentColor || '#2563eb');
+    root.dataset.density = ui?.density || 'normal';
+  }, [crm.settings.interfaceSettings]);
 
 
   const { ask, confirm, notify, registerUndoTracker, trackUndo } = useConfirm();
@@ -298,10 +331,20 @@ export const App: React.FC = () => {
   }, [bookings, postFilter, statusFilter, search]);
 
   const activePosts = crm.settings.posts;
+  const calHours = crm.settings.calendarSettings;
+  const startHour = Math.max(0, Math.min(22, parseInt((calHours?.weekdayStart || '08:00').slice(0, 2), 10) || START_HOUR));
+  const endHourRaw = parseInt((calHours?.weekdayEnd || '21:00').slice(0, 2), 10) || END_HOUR;
+  const endHour = Math.max(startHour + 1, Math.min(24, endHourRaw));
+  const hours = Array.from({ length: endHour - startHour }, (_, i) => startHour + i);
+  const totalMins = (endHour - startHour) * 60;
   const activeStatuses = crm.settings.statuses;
   const visiblePosts = useMemo(
-    () => (postFilter === 0 ? activePosts : activePosts.filter((p) => p.id === postFilter)),
-    [postFilter, activePosts]
+    () => {
+      const allowed = crm.settings.calendarSettings?.visiblePostIds;
+      const base = allowed && allowed.length > 0 ? activePosts.filter((p) => allowed.includes(p.id)) : activePosts;
+      return postFilter === 0 ? base : base.filter((p) => p.id === postFilter);
+    },
+    [postFilter, activePosts, crm.settings.calendarSettings?.visiblePostIds]
   );
 
   // Navigation dates
@@ -330,11 +373,12 @@ export const App: React.FC = () => {
   const openCreate = (preset?: Partial<Booking>) => {
     setModalMode('create');
     setModalInitial({
-      postId: (postFilter || 1) ,
+      postId: postFilter || crm.settings.workOrderDefaults?.postId || 1,
+      orderNumber: nextOrderNumber(crm.workOrders, crm.settings),
       date: currentDate,
       startMin: 10 * 60,
       endMin: 12 * 60,
-      status: 'booked',
+      status: crm.settings.workOrderDefaults?.status || 'booked',
       ...preset,
     });
     setModalOpen(true);
@@ -347,15 +391,17 @@ export const App: React.FC = () => {
   };
 
   const openNewWorkOrder = (preset?: Partial<WorkOrder>) => {
-    const num = nextOrderNumber(crm.workOrders);
+    const num = nextOrderNumber(crm.workOrders, crm.settings);
     const wo: WorkOrder = {
       id: makeId('wo'),
       number: num,
-      status: 'booked',
+      status: crm.settings.workOrderDefaults?.status || 'booked',
       startDateTime: `${currentDate}T10:00`,
       endDateTime: `${currentDate}T12:00`,
-      complexity: '',
-      postId: (postFilter || 1) ,
+      complexity: crm.settings.workOrderDefaults?.complexity || '',
+      postId: postFilter || crm.settings.workOrderDefaults?.postId || 1,
+      adSource: crm.settings.workOrderDefaults?.adSource || undefined,
+      appealReason: crm.settings.workOrderDefaults?.appealReason || undefined,
       clientName: '',
       clientPhone: '',
       vehicleModel: '',
@@ -389,7 +435,7 @@ export const App: React.FC = () => {
     }
     // Convert booking into a new linked WorkOrder
     openNewWorkOrder({
-      number: b.orderNumber || nextOrderNumber(crm.workOrders),
+      number: b.orderNumber || nextOrderNumber(crm.workOrders, crm.settings),
       bookingId: b.id,
       status: b.status,
       startDateTime: `${b.date}T${formatMin(b.startMin)}`,
@@ -547,13 +593,15 @@ export const App: React.FC = () => {
       }
 
       const nextTasks = replaceOrderTasks(prev.tasks, savedOrder, savedOrder.tasks ?? []);
+      const nextWorkOrderList = mirrorTasksIntoOrders(nextWorkOrders, nextTasks);
       return {
         ...prev,
         warehouse: deltaRes.warehouse,
         stockLots: nextLots,
-        workOrders: mirrorTasksIntoOrders(nextWorkOrders, nextTasks),
+        workOrders: nextWorkOrderList,
         tasks: nextTasks,
         bookings: nextBookings,
+        settings: existing ? prev.settings : advanceNumbering(prev.settings, 'workOrder', nextWorkOrderList.map((w) => w.number)),
       };
     });
     setWoModalOpen(false);
@@ -564,7 +612,7 @@ export const App: React.FC = () => {
   const handleDuplicateWorkOrder = (source: WorkOrder) => {
     let created: WorkOrder | null = null;
     setCrm((prev) => {
-      const nextNum = nextOrderNumber(prev.workOrders);
+      const nextNum = nextOrderNumber(prev.workOrders, prev.settings);
       created = duplicateWorkOrder(source, nextNum);
       return {
         ...prev,
@@ -721,9 +769,11 @@ export const App: React.FC = () => {
         ...data,
         id: makeId('bk'),
       };
+      const bookings = [...prev.bookings, newBooking];
       return {
         ...prev,
-        bookings: [...prev.bookings, newBooking],
+        bookings,
+        settings: advanceNumbering(prev.settings, 'workOrder', bookings.map((b) => b.orderNumber).concat(prev.workOrders.map((w) => w.number))),
       };
     });
     setModalOpen(false);
@@ -860,13 +910,13 @@ export const App: React.FC = () => {
         }
       }
       const saved: Sale = { ...sale, deductedItems: stockRes.deductedItems, fifoCogsByItem: fifoCogs };
+      const sales = isNew ? [saved, ...prev.sales] : prev.sales.map((s) => (s.id === saved.id ? saved : s));
       return {
         ...prev,
         warehouse: stockRes.warehouse,
         stockLots: nextLots,
-        sales: isNew
-          ? [saved, ...prev.sales]
-          : prev.sales.map((s) => (s.id === saved.id ? saved : s)),
+        sales,
+        settings: isNew ? advanceNumbering(prev.settings, 'sale', sales.map((s) => s.number)) : prev.settings,
       };
     });
     showToast('Сохранено: продажа №' + sale.number);
@@ -887,12 +937,16 @@ export const App: React.FC = () => {
   };
 
   const handleSaveCustomerOrder = (order: CustomerOrder, isNew: boolean) => {
-    setCrm((prev) => ({
-      ...prev,
-      customerOrders: isNew
+    setCrm((prev) => {
+      const customerOrders = isNew
         ? [order, ...(prev.customerOrders ?? [])]
-        : (prev.customerOrders ?? []).map((o) => (o.id === order.id ? order : o)),
-    }));
+        : (prev.customerOrders ?? []).map((o) => (o.id === order.id ? order : o));
+      return {
+        ...prev,
+        customerOrders,
+        settings: isNew ? advanceNumbering(prev.settings, 'customerOrder', customerOrders.map((o) => o.number)) : prev.settings,
+      };
+    });
     showToast('Сохранено: заказ клиента №' + order.number);
   };
 
@@ -908,7 +962,7 @@ export const App: React.FC = () => {
     setCrm((prev) => {
       const newSale: Sale = {
         id: makeId('sale'),
-        number: nextSaleNumber(prev.sales),
+        number: prev.settings.numbering?.sale ? allocateDocNumber(prev.sales.map((x) => x.number), prev.settings.numbering.sale).number : nextSaleNumber(prev.sales),
         date: new Date().toISOString().slice(0, 16),
         status: 'shipped',
         kind: 'retail',
@@ -1452,8 +1506,8 @@ export const App: React.FC = () => {
         if (b.id !== draggingId) return b;
         const duration = Math.max(30, b.endMin - b.startMin);
         const clampedStart = Math.max(
-          START_HOUR * 60,
-          Math.min(END_HOUR * 60 - duration, slotStartMin)
+          startHour * 60,
+          Math.min(endHour * 60 - duration, slotStartMin)
         );
         const newEnd = clampedStart + duration;
         showToast(`Перенесено: Пост №${postId}, ${formatMin(clampedStart)}–${formatMin(newEnd)}`);
@@ -1479,8 +1533,8 @@ export const App: React.FC = () => {
       : formatMonthTitle(currentDate);
 
   const showNowLine =
-    currentDate === todayISO && nowMin >= START_HOUR * 60 && nowMin <= END_HOUR * 60;
-  const nowLinePct = ((nowMin - START_HOUR * 60) / TOTAL_MINS) * 100;
+    currentDate === todayISO && nowMin >= startHour * 60 && nowMin <= endHour * 60;
+  const nowLinePct = ((nowMin - startHour * 60) / totalMins) * 100;
 
   const weekStartISO = getWeekStart(currentDate);
   const weekDates = useMemo(
@@ -1491,7 +1545,7 @@ export const App: React.FC = () => {
   const monthCells = useMemo(() => getMonthGrid(currentDate), [currentDate]);
 
   return (
-    <div className="app-shell">
+    <div className={"app-shell density-" + (crm.settings.interfaceSettings?.density || "normal")}>
       {/* Top Dark Header */}
       <header className="topbar no-print">
         <div className="topbar-left">
@@ -1507,7 +1561,7 @@ export const App: React.FC = () => {
             <span className="brand-badge">
               <TruckLogoIcon />
             </span>
-            <span className="brand-name">ГАЗ-Сервис №1</span>
+            {crm.settings.companyLogo ? <img className="brand-logo" src={crm.settings.companyLogo} alt="" /> : null}<span className="brand-name">{crm.settings.companyName || 'ГАЗ-Сервис №1'}</span>
           </div>
           <nav className="topbar-nav" aria-label="Основное меню">
             {NAV_ITEMS.filter((it) => canAccessSection(crm.settings.activeRoleId, it.id, crm.settings)).map((item) => (
@@ -1625,6 +1679,24 @@ export const App: React.FC = () => {
 
         {/* Main Content */}
         <main className="main-content">
+          {!canEditSection(crm.settings.activeRoleId, activeTab, crm.settings) && (
+            <div className="section-readonly-banner" role="status">Только просмотр: у текущей роли нет права изменять этот раздел.</div>
+          )}
+          <fieldset className="section-fieldset" disabled={!canEditSection(crm.settings.activeRoleId, activeTab, crm.settings)}>
+          {activeTab === 'settings' && (
+            <SettingsSection
+              crm={crm}
+              initialGroup={settingsGroup}
+              onSave={(next) => setCrm(next)}
+              onRestore={(restored) => {
+                setCrm(restored);
+                showToast('База CRM восстановлена из резервной копии JSON');
+              }}
+              onResetDemo={handleResetDemo}
+              onDeleteOrderStatus={handleDeleteOrderStatus}
+            />
+          )}
+
           {activeTab === 'orders' && (
             <OrdersTab
               workOrders={crm.workOrders}
@@ -2152,7 +2224,7 @@ export const App: React.FC = () => {
                       <div className="day-grid-header">
                         <div className="post-col-head">Посты</div>
                         <div className="hours-head-track">
-                          {HOURS.map((h) => (
+                          {hours.map((h) => (
                             <div key={h} className="hour-head-cell">
                               {h}
                             </div>
@@ -2177,7 +2249,7 @@ export const App: React.FC = () => {
                               <div className="post-timeline">
                                 {/* 32 half-hour cells (8:00..24:00) */}
                                 <div className="timeline-cells">
-                                  {HOURS.map((h) =>
+                                  {hours.map((h) =>
                                     [0, 30].map((half) => {
                                       const slotMin = h * 60 + half;
                                       const key = `${post.id}-${slotMin}`;
@@ -2193,7 +2265,7 @@ export const App: React.FC = () => {
                                               postId: post.id,
                                               date: currentDate,
                                               startMin: slotMin,
-                                              endMin: Math.min(END_HOUR * 60, slotMin + 120),
+                                              endMin: Math.min(endHour * 60, slotMin + 120),
                                             })
                                           }
                                           onDragOver={(e) => {
@@ -2220,8 +2292,8 @@ export const App: React.FC = () => {
 
                                 {/* Booking cards */}
                                 {rowBookings.map((b) => {
-                                  const leftPct = ((b.startMin - START_HOUR * 60) / TOTAL_MINS) * 100;
-                                  const widthPct = ((b.endMin - b.startMin) / TOTAL_MINS) * 100;
+                                  const leftPct = ((b.startMin - startHour * 60) / totalMins) * 100;
+                                  const widthPct = ((b.endMin - b.startMin) / totalMins) * 100;
                                   const st = getStatusMeta(activeStatuses, b.status);
                                   return (
                                     <div
@@ -2474,6 +2546,7 @@ export const App: React.FC = () => {
               )}
             </div>
           )}
+          </fieldset>
         </main>
       </div>
 
@@ -2482,6 +2555,7 @@ export const App: React.FC = () => {
         open={modalOpen}
         posts={activePosts}
         statuses={activeStatuses}
+        vehicleModels={crm.settings.vehicleModels}
         onConfigureStatuses={() => openStatusSettings('booking')}
         mode={modalMode}
         initial={modalInitial}
@@ -2512,7 +2586,7 @@ export const App: React.FC = () => {
       />
 
       {/* Orders & CRM Settings Modal */}
-      <OrderSettingsModal
+      {false && <OrderSettingsModal
         open={settingsModalOpen}
         initialSection={settingsSection}
         initialStatusFocus={settingsStatusFocus}
@@ -2524,7 +2598,7 @@ export const App: React.FC = () => {
         onClose={() => setSettingsModalOpen(false)}
         onUpdateSettings={handleUpdateSettings}
         onAddVehicleToFirstClient={handleAddVehicleToFirstClient}
-      />
+      />}
 
       {/* Backup & Local Storage Modal */}
       <BackupModal

@@ -22,6 +22,7 @@ interface BookingModalProps {
   onDelete?: (id: string) => void;
   onOpenWorkOrder?: (booking: Booking) => void;
   onConfigureStatuses?: () => void;
+  vehicleModels?: string[];
 }
 
 const VEHICLES = [
@@ -44,6 +45,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   onDelete,
   onOpenWorkOrder,
   onConfigureStatuses,
+  vehicleModels,
 }) => {
   const [postId, setPostId] = useState<number>(initial.postId ?? posts[0]?.id ?? 1);
   const [date, setDate] = useState(initial.date ?? '');
@@ -204,7 +206,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             <label className="form-field">
               <span>Автомобиль</span>
               <select value={vehicle} onChange={(e) => setVehicle(e.target.value)}>
-                {VEHICLES.map((v) => (
+                {(vehicleModels && vehicleModels.length > 0 ? vehicleModels : VEHICLES).concat(vehicle && !(vehicleModels ?? VEHICLES).includes(vehicle) ? [vehicle] : []).map((v) => (
                   <option key={v} value={v}>
                     {v}
                   </option>

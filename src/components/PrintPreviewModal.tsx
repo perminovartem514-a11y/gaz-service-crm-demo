@@ -74,8 +74,14 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
         <div className="print-sheet">
           <div className="print-sheet-header">
             <div>
+              {settings.printSettings?.showLogo !== false && settings.companyLogo ? (
+                <img src={settings.companyLogo} alt="" className="print-logo" />
+              ) : null}
               <div className="print-company-name">{settings.companyName}</div>
-              <div className="print-company-meta">ИНН {settings.companyInn}</div>
+              {settings.printSettings?.headerNote ? <div className="print-company-meta">{settings.printSettings.headerNote}</div> : null}
+              {settings.printSettings?.showRequisites !== false && (
+                <div className="print-company-meta">ИНН {settings.companyInn}{settings.companyKpp ? ' / КПП ' + settings.companyKpp : ''}</div>
+              )}
               <div className="print-company-meta">{settings.companyAddress}</div>
               <div className="print-company-meta">Тел.: {settings.companyPhone}</div>
             </div>
@@ -133,11 +139,8 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
               {isInspection && (
                 <div className="print-inspection-box">
                   <div className="print-section-title">Ведомость осмотра / приёмки ТС</div>
-                  <div className="print-inspection-grid">
-                    <div>Уровень топлива: [ ] 1/4  [ ] 1/2  [ ] 3/4  [ ] Полный</div>
-                    <div>Состояние кузова: [ ] Чистый  [ ] Загрязнён (осмотр затруднён)</div>
-                    <div>Комплектность: [ ] Запасное колесо  [ ] Домкрат  [ ] Ключи</div>
-                    <div>Ценные вещи в салоне: [ ] Отсутствуют  [ ] Опись приложена</div>
+                  <div className="print-inspection-grid" style={{ whiteSpace: 'pre-line' }}>
+                    {settings.printSettings?.inspectionText || 'Уровень топлива: [ ] 1/4  [ ] 1/2  [ ] 3/4  [ ] Полный'}
                   </div>
                 </div>
               )}
@@ -150,10 +153,10 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
                       <tr>
                         <th style={{ width: 32 }}>№</th>
                         <th>Наименование услуги</th>
-                        <th>Исполнитель</th>
-                        <th className="num">Кол-во</th>
-                        <th className="num">Цена</th>
-                        <th className="num">Сумма</th>
+                        {settings.printSettings?.showExecutorColumn !== false && <th>Исполнитель</th>}
+                        {settings.printSettings?.showQtyColumn !== false && <th className="num">Кол-во</th>}
+                        {settings.printSettings?.showPriceColumn !== false && <th className="num">Цена</th>}
+                        {settings.printSettings?.showSumColumn !== false && <th className="num">Сумма</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -161,10 +164,10 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
                         <tr key={s.id}>
                           <td>{idx + 1}</td>
                           <td>{s.name}</td>
-                          <td>{s.executorName || '—'}</td>
-                          <td className="num">{formatQty(s.qty)}</td>
-                          <td className="num">{formatMoneyExact(s.price)}</td>
-                          <td className="num">{formatMoneyExact(calcLineTotal(s.qty, s.price, s.discountPct))}</td>
+                          {settings.printSettings?.showExecutorColumn !== false && <td>{s.executorName || '—'}</td>}
+                          {settings.printSettings?.showQtyColumn !== false && <td className="num">{formatQty(s.qty)}</td>}
+                          {settings.printSettings?.showPriceColumn !== false && <td className="num">{formatMoneyExact(s.price)}</td>}
+                          {settings.printSettings?.showSumColumn !== false && <td className="num">{formatMoneyExact(calcLineTotal(s.qty, s.price, s.discountPct))}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -180,10 +183,10 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
                       <tr>
                         <th style={{ width: 32 }}>№</th>
                         <th>Наименование</th>
-                        <th>Артикул</th>
-                        <th className="num">Кол-во</th>
-                        <th className="num">Цена</th>
-                        <th className="num">Сумма</th>
+                        {settings.printSettings?.showOemColumn !== false && <th>Артикул</th>}
+                        {settings.printSettings?.showQtyColumn !== false && <th className="num">Кол-во</th>}
+                        {settings.printSettings?.showPriceColumn !== false && <th className="num">Цена</th>}
+                        {settings.printSettings?.showSumColumn !== false && <th className="num">Сумма</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -194,10 +197,10 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
                             {p.name}
                             {p.stockGroup === 'client' ? ' (товар клиента)' : ''}
                           </td>
-                          <td>{p.oem || '—'}</td>
-                          <td className="num">{formatQty(p.qty)} {p.unit}</td>
-                          <td className="num">{formatMoneyExact(p.price)}</td>
-                          <td className="num">{formatMoneyExact(calcLineTotal(p.qty, p.price, p.discountPct))}</td>
+                          {settings.printSettings?.showOemColumn !== false && <td>{p.oem || '—'}</td>}
+                          {settings.printSettings?.showQtyColumn !== false && <td className="num">{formatQty(p.qty)} {p.unit}</td>}
+                          {settings.printSettings?.showPriceColumn !== false && <td className="num">{formatMoneyExact(p.price)}</td>}
+                          {settings.printSettings?.showSumColumn !== false && <td className="num">{formatMoneyExact(calcLineTotal(p.qty, p.price, p.discountPct))}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -227,7 +230,8 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
             </>
           )}
 
-          {!isConsent && settings.warrantyText && (
+          {settings.printSettings?.actText ? <div className="print-note-box" style={{ whiteSpace: 'pre-line' }}>{settings.printSettings.actText}</div> : null}
+          {!isConsent && settings.printSettings?.showWarranty !== false && settings.warrantyText && (
             <div className="print-note-box" style={{ whiteSpace: 'pre-line', marginTop: 12 }}>
               <strong>Условия гарантии:</strong>
               <div>{settings.warrantyText}</div>
@@ -237,11 +241,11 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
           <div className="print-signatures">
             <div>
               <div className="print-sign-line"></div>
-              <div className="print-sign-caption">Исполнитель (мастер-приёмщик) / М.П.</div>
+              <div className="print-sign-caption">{settings.printSettings?.executorSignature || 'Исполнитель (мастер-приёмщик) / М.П.'}</div>
             </div>
             <div>
               <div className="print-sign-line"></div>
-              <div className="print-sign-caption">Заказчик ({order.clientName || 'подпись / расшифровка'})</div>
+              <div className="print-sign-caption">{settings.printSettings?.clientSignature || 'Заказчик'}{order.clientName ? ' (' + order.clientName + ')' : ''} </div>
             </div>
           </div>
         </div>

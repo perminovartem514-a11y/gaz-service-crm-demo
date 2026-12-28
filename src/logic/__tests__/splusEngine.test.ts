@@ -541,7 +541,7 @@ describe('Splus Deep Engine (FIFO, Salary, Settings, Markup, Gross Profit, Requi
     const migrated = parseAndValidateBackupJson(v4Payload);
     expect(migrated.ok).toBe(true);
     if (migrated.ok) {
-      expect(migrated.state.schemaVersion).toBe(5);
+      expect(migrated.state.schemaVersion).toBe(6);
       expect((migrated.state.stockLots ?? []).length).toBeGreaterThan(0);
       expect(migrated.state.settings.costMethod).toBe('FIFO');
       expect((migrated.state.settings.markupRules ?? []).length).toBeGreaterThan(0);

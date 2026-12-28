@@ -12,6 +12,7 @@ import {
   WarehouseItem,
   makeId,
 } from '../types';
+import { allocateDocNumber } from './appSettings';
 import { clampNonNegative, clampPct, roundMoney, roundQty } from './math';
 import { escapeCsvCell } from './reports';
 
@@ -47,12 +48,12 @@ export function nextSaleNumber(sales: Sale[]): string {
   return `П-${max + 1}`;
 }
 
-export function createEmptySale(sales: Sale[], now: Date = new Date()): Sale {
+export function createEmptySale(sales: Sale[], now: Date = new Date(), settings?: import("../types").CrmSettings): Sale {
   const pad = (n: number) => String(n).padStart(2, '0');
   const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
   return {
     id: makeId('sale'),
-    number: nextSaleNumber(sales),
+    number: settings?.numbering?.sale ? allocateDocNumber(sales.map((x) => x.number), settings.numbering.sale).number : nextSaleNumber(sales),
     date,
     status: 'draft',
     kind: 'retail',
@@ -210,14 +211,14 @@ export function nextCustomerOrderNumber(orders: CustomerOrder[]): string {
   return `ЗК-${max + 1}`;
 }
 
-export function createEmptyCustomerOrder(orders: CustomerOrder[], now: Date = new Date()): CustomerOrder {
+export function createEmptyCustomerOrder(orders: CustomerOrder[], now: Date = new Date(), settings?: import("../types").CrmSettings): CustomerOrder {
   const pad = (n: number) => String(n).padStart(2, '0');
   const createdAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
   const delivery = new Date(now.getTime() + 3 * 86400_000);
   const deliveryDate = `${delivery.getFullYear()}-${pad(delivery.getMonth() + 1)}-${pad(delivery.getDate())}`;
   return {
     id: makeId('co'),
-    number: nextCustomerOrderNumber(orders),
+    number: settings?.numbering?.customerOrder ? allocateDocNumber(orders.map((x) => x.number), settings.numbering.customerOrder).number : nextCustomerOrderNumber(orders),
     createdAt,
     deliveryDate,
     clientName: '',

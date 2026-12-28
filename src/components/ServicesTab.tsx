@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import { isColumnVisible } from '../logic/appSettings';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { CrmSettings, ServiceItem, StaffMember, WarehouseItem, formatMoney, makeId } from '../types';
 import { escapeCsvCell } from '../logic/reports';
@@ -90,6 +91,15 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
     description: false,
   });
 
+  useEffect(() => {
+    if (!settings) return;
+    setVisibleCols((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(next)) next[key] = isColumnVisible(settings, 'services', key);
+      return next;
+    });
+  }, [settings]);
+
   const [editing, setEditing] = useState<ServiceItem | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -159,7 +169,7 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
       price: 1500,
       normHours: 1,
       salaryType: 'percent',
-      salaryValue: 40,
+      salaryValue: settings?.salaryDefaults?.servicePercent ?? 40,
       description: '',
       consumables: [],
       linkedProducts: [],
@@ -467,7 +477,7 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
                               price: Math.round(row.hours * row.rate),
                               normHours: row.hours,
                               salaryType: 'percent',
-                              salaryValue: 40,
+                              salaryValue: settings?.salaryDefaults?.servicePercent ?? 40,
                               description: 'Импортировано из нормо-часов: ' + row.brand + ' ' + row.model,
                               consumables: [],
                               linkedProducts: [],

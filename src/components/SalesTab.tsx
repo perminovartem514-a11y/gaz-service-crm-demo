@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import { catalogColor, catalogLabel } from '../logic/statusCatalog';
+import { isColumnVisible } from '../logic/appSettings';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useConfirm } from './ConfirmDialog';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { useDraftRemoval } from './useDraftRemoval';
@@ -118,6 +120,19 @@ export const SalesTab: React.FC<SalesTabProps> = ({
     status: true,
     comment: true,
   });
+
+  useEffect(() => {
+    setVisibleSaleCols((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(next)) next[key] = isColumnVisible(settings, 'sales', key);
+      return next;
+    });
+    setVisibleOrderCols((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(next)) next[key] = isColumnVisible(settings, 'customerOrders', key);
+      return next;
+    });
+  }, [settings]);
 
   const [editingSale, setEditingSale] = useState<{ data: Sale; isNew: boolean } | null>(null);
   const [editingOrder, setEditingOrder] = useState<{ data: CustomerOrder; isNew: boolean } | null>(null);
@@ -282,7 +297,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
             <button
               type="button"
               className="btn-primary"
-              onClick={() => setEditingSale({ data: createEmptySale(sales), isNew: true })}
+              onClick={() => setEditingSale({ data: createEmptySale(sales, new Date(), settings), isNew: true })}
             >
               + Добавить отгрузку
             </button>
@@ -291,7 +306,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
               type="button"
               className="btn-primary"
               onClick={() =>
-                setEditingOrder({ data: createEmptyCustomerOrder(customerOrders), isNew: true })
+                setEditingOrder({ data: createEmptyCustomerOrder(customerOrders, new Date(), settings), isNew: true })
               }
             >
               + Добавить заказ
@@ -333,9 +348,9 @@ export const SalesTab: React.FC<SalesTabProps> = ({
               onChange={(e) => setSaleStatus(e.target.value as SaleStatus | 'all')}
             >
               <option value="all">Все статусы</option>
-              <option value="draft">Черновик</option>
-              <option value="shipped">Отгружено</option>
-              <option value="cancelled">Отменено</option>
+              {(settings.saleStatuses ?? []).map((st) => (
+                <option key={st.id} value={st.id}>{st.label}</option>
+              ))}
             </select>
             <input
               type="date"
@@ -359,10 +374,8 @@ export const SalesTab: React.FC<SalesTabProps> = ({
             onChange={(e) => setOrderStatus(e.target.value as CustomerOrderStatus | 'all')}
           >
             <option value="all">Все статусы</option>
-            {(Object.keys(CUSTOMER_ORDER_STATUS_LABELS) as CustomerOrderStatus[]).map((k) => (
-              <option key={k} value={k}>
-                {CUSTOMER_ORDER_STATUS_LABELS[k]}
-              </option>
+            {(settings.customerOrderStatuses ?? []).map((st) => (
+              <option key={st.id} value={st.id}>{st.label}</option>
             ))}
           </select>
         )}
@@ -395,7 +408,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                     {visibleSaleCols.status && (
                       <td>
                         <span className={'badge-pill badge-sale-' + s.status}>
-                          {SALE_STATUS_LABELS[s.status]}
+                          {catalogLabel(settings.saleStatuses ?? [], s.status) || SALE_STATUS_LABELS[s.status] || s.status}
                         </span>
                       </td>
                     )}
@@ -485,7 +498,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                     {visibleOrderCols.status && (
                       <td>
                         <span className={'badge-pill badge-co-' + o.status}>
-                          {CUSTOMER_ORDER_STATUS_LABELS[o.status]}
+                          {catalogLabel(settings.customerOrderStatuses ?? [], o.status) || CUSTOMER_ORDER_STATUS_LABELS[o.status] || o.status}
                         </span>
                       </td>
                     )}
@@ -613,9 +626,9 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                       })
                     }
                   >
-                    <option value="draft">Черновик</option>
-                    <option value="shipped">Отгружено</option>
-                    <option value="cancelled">Отменено</option>
+                    {(settings.saleStatuses ?? []).map((st) => (
+                      <option key={st.id} value={st.id}>{st.label}</option>
+                    ))}
                   </select>
                 </label>
               </div>
@@ -872,9 +885,9 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                       })
                     }
                   >
-                    {(Object.keys(CUSTOMER_ORDER_STATUS_LABELS) as CustomerOrderStatus[]).map((k) => (
-                      <option key={k} value={k}>
-                        {CUSTOMER_ORDER_STATUS_LABELS[k]}
+                    {(settings.customerOrderStatuses ?? []).map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.label}
                       </option>
                     ))}
                   </select>

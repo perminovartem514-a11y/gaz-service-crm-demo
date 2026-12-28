@@ -1,3 +1,4 @@
+import { formatConfiguredDate } from './logic/appSettings';
 export type StatusId = string;
 
 export type NavTab =
@@ -9,12 +10,13 @@ export type NavTab =
   | 'clients'
   | 'staff'
   | 'tasks'
-  | 'reports';
+  | 'reports'
+  | 'settings';
 
 export type CalendarView = 'day' | 'week' | 'month';
 
 export type TaxSystem = 'УСН' | 'УСН Доход' | 'УСН Доход-Расход' | 'АУСН' | 'ОСНО' | 'ПСН' | 'ЕСХН';
-export type UnitType = 'шт' | 'л' | 'компл' | 'м' | 'кг' | 'ед' | 'г' | 'мл';
+export type UnitType = string;
 export type ItemType = 'product' | 'consumable';
 export type ComplexityLevel = string;
 export type DiscountType = 'pct' | 'rub';
@@ -162,6 +164,86 @@ export interface CrmSettings {
   saleStatuses?: { id: string; label: string; color: string }[];
   customerOrderStatuses?: { id: string; label: string; color: string }[];
   taskStatuses?: { id: string; label: string; color: string }[];
+  /** Версия схемы настроек. 2 — расширенные настройки (schemaVersion 6). */
+  settingsVersion?: number;
+  companyLogo?: string;
+  companyKpp?: string;
+  numbering?: NumberingSettings;
+  workOrderDefaults?: WorkOrderDefaults;
+  salaryDefaults?: SalaryDefaults;
+  printSettings?: PrintSettings;
+  interfaceSettings?: InterfaceSettings;
+  units?: string[];
+  vehicleModels?: string[];
+  appealReasons?: string[];
+  counterpartyTypes?: CounterpartyTypeItem[];
+  positions?: string[];
+  priceRounding?: PriceRounding;
+}
+
+export type PriceRounding = 'none' | 'ruble' | 'ten' | 'hundred';
+
+export interface NumberingRule {
+  prefix: string;
+  next: number;
+  pad: number;
+}
+
+export interface NumberingSettings {
+  workOrder: NumberingRule;
+  sale: NumberingRule;
+  customerOrder: NumberingRule;
+}
+
+export interface WorkOrderDefaults {
+  status: string;
+  postId: number;
+  complexity: string;
+  adSource: string;
+  appealReason: string;
+  warrantyDays: number;
+  warrantyKm: number;
+}
+
+export interface SalaryDefaults {
+  scheme: StaffSalaryScheme;
+  percent: number;
+  hourlyRate: number;
+  fixedSalary: number;
+  baseSalary: number;
+  servicePercent: number;
+}
+
+export interface PrintSettings {
+  headerNote: string;
+  showLogo: boolean;
+  showRequisites: boolean;
+  executorSignature: string;
+  clientSignature: string;
+  actText: string;
+  inspectionText: string;
+  showExecutorColumn: boolean;
+  showOemColumn: boolean;
+  showQtyColumn: boolean;
+  showPriceColumn: boolean;
+  showSumColumn: boolean;
+  showWarranty: boolean;
+}
+
+export type TableDensity = 'compact' | 'normal' | 'comfortable';
+export type DateFormatId = 'dmy' | 'iso' | 'long';
+
+export interface InterfaceSettings {
+  density: TableDensity;
+  startSection: NavTab;
+  accentColor: string;
+  dateFormat: DateFormatId;
+  columns: Record<string, Record<string, boolean>>;
+}
+
+export interface CounterpartyTypeItem {
+  id: string;
+  name: string;
 }
 
 export interface Booking {
@@ -240,7 +322,7 @@ export interface VehicleRecord {
   body?: string;
 }
 
-export type CounterpartyKind = 'person' | 'company';
+export type CounterpartyKind = string;
 
 export type ContractKind = 'Продажа' | 'Поставка' | 'Комиссия' | 'Кредит' | 'Подотчет' | 'Зарплата' | 'Прочее';
 
@@ -718,7 +800,7 @@ export interface CrmTask {
 }
 
 export interface CrmState {
-  schemaVersion: 5;
+  schemaVersion: 5 | 6;
   stockLots?: StockLot[];
   bookings: Booking[];
   workOrders: WorkOrder[];
@@ -1168,6 +1250,8 @@ export function formatWeekTitle(weekStartIso: string): string {
 
 export function formatRuDateTime(isoDateTime?: string): string {
   if (!isoDateTime) return '—';
+  const configured = formatConfiguredDate(isoDateTime);
+  if (configured) return configured;
   const [datePart, timePart] = isoDateTime.split('T');
   if (!datePart) return isoDateTime;
   const [y, m, d] = datePart.split('-');

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import { isColumnVisible } from '../logic/appSettings';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useConfirm } from './ConfirmDialog';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { useDraftRemoval } from './useDraftRemoval';
@@ -188,6 +189,15 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
     demand: true,
     category: false,
   });
+
+  useEffect(() => {
+    if (!settings) return;
+    setVisibleCols((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(next)) next[key] = isColumnVisible(settings, 'warehouse', key);
+      return next;
+    });
+  }, [settings]);
 
   const [editingItem, setEditingItem] = useState<WarehouseItem | null>(null);
   const [isNewItem, setIsNewItem] = useState(false);

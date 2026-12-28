@@ -1,3 +1,4 @@
+import { isColumnVisible } from '../logic/appSettings';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CrmSettings,
@@ -72,6 +73,19 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
   // Persisted UI column prefs
   const statusIds = useMemo(() => settings.statuses.map((s) => s.id), [settings.statuses]);
   const [prefs, setPrefs] = useState(() => loadOrdersUiPrefs(statusIds));
+  const settingsColumns = settings.interfaceSettings?.columns?.orders;
+  useEffect(() => {
+    if (!settingsColumns) return;
+    setPrefs((prev) => {
+      const listColumns = { ...prev.listColumns };
+      for (const key of Object.keys(listColumns) as (keyof typeof listColumns)[]) {
+        listColumns[key] = isColumnVisible(settings, 'orders', key);
+      }
+      const next = { ...prev, listColumns };
+      saveOrdersUiPrefs(next);
+      return next;
+    });
+  }, [settingsColumns, settings]);
 
   // Ensure any newly added status in Settings is visible on Board by default
   useEffect(() => {
