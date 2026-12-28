@@ -28,6 +28,7 @@ import {
   previewDeleteCategory,
 } from '../logic/categories';
 import { DEMO_UPD_XML, UpdParsedLine, parseUpdXml } from '../logic/inventory';
+import { RuDateInput } from './RuDateFields';
 
 type WhSubTab =
   | 'goods'
@@ -1301,7 +1302,7 @@ setSoModalOpen(false);
                 </label>
                 <label className="field-label">
                   Дата накладной
-                  <input data-field="date" type="date" value={rcptInvDate} onChange={(e) => setRcptInvDate(e.target.value)} />
+                  <RuDateInput data-field="date"  value={rcptInvDate} onChange={(e) => setRcptInvDate(e.target.value)} />
                 </label>
               </div>
               <div className="form-grid-2">

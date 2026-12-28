@@ -33,6 +33,7 @@ import {
   filterSales,
   makeSaleLine,
 } from '../logic/sales';
+import { RuDateInput } from './RuDateFields';
 
 type SalesSubTab = 'sales' | 'orders';
 type SalePrintType = 'torg12' | 'upd' | 'invoice';
@@ -352,15 +353,15 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 <option key={st.id} value={st.id}>{st.label}</option>
               ))}
             </select>
-            <input
-              type="date"
+            <RuDateInput
+
               className="date-input-sm"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
               aria-label="Дата с"
             />
-            <input
-              type="date"
+            <RuDateInput
+
               className="date-input-sm"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
@@ -858,8 +859,8 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 </label>
                 <label className="field-label">
                   Дата поставки
-                  <input
-                    type="date"
+                  <RuDateInput
+
                     value={editingOrder.data.deliveryDate}
                     onChange={(e) =>
                       setEditingOrder({

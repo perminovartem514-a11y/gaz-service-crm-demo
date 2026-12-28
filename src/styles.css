@@ -6640,3 +6640,19 @@ button[disabled]:is(.btn-primary, .btn-success, .wo-footer-save-btn, .btn-accent
 
 .section-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .section-fieldset:disabled { opacity: 1; }
+
+.settings-page { padding: 20px 24px 76px; max-width: 1440px; margin: 0 auto; }
+.ru-date-input { min-width: 7.5rem; }
+.ru-date-bad { border-color: #dc2626 !important; }
+.ru-month, .ru-datetime { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ru-month select, .ru-time-input { height: 36px; border: 1px solid #d1d5db; border-radius: 7px; padding: 0 8px; background: #fff; font: inherit; }
+.ru-time-input { width: 4.6rem; }
+@media (max-width: 640px) {
+  .settings-page { padding: 14px 12px 76px; }
+}
+@media (max-width: 760px) {
+  button, .btn-primary, .btn-outline, .btn-accent, select, input:not([type="checkbox"]):not([type="radio"]):not([type="color"]) {
+    min-height: 40px;
+  }
+  .icon-action-btn, .ts-cell-btn { min-width: 40px; min-height: 40px; }
+}

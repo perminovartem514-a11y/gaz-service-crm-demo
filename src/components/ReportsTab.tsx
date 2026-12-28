@@ -26,6 +26,7 @@ import { calcSaleTotals } from '../logic/sales';
 import { getTaskBoardColumn, todayIso } from '../logic/tasks';
 import { summarizeTimesheet } from '../logic/timesheet';
 import { TimesheetLegend } from './TimesheetCell';
+import { RuDateInput } from './RuDateFields';
 
 export type ReportTabId =
   | 'summary'
@@ -445,15 +446,15 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           <p>16 аналитических отчётов сервиса (без «Истории касс» и кассовых операций)</p>
         </div>
         <div className="header-actions-inline">
-          <input
-            type="date"
+          <RuDateInput
+
             className="date-input-sm"
             value={dateFrom}
             onChange={(e) => setDateFrom(e.target.value)}
             aria-label="Дата с"
           />
-          <input
-            type="date"
+          <RuDateInput
+
             className="date-input-sm"
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}

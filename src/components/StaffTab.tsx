@@ -22,6 +22,7 @@ import {
 import { calcCompanySalarySummary, calcOrderSalaryBreakdown, copySalarySettings } from '../logic/salary';
 import { calcReconciliation } from '../logic/reports';
 import { calcServiceLineSalary } from '../logic/math';
+import { RuDateInput, RuMonthInput } from './RuDateFields';
 
 type StaffSubTab = 'staff' | 'accruals' | 'payouts' | 'deleted' | 'timesheet';
 type EmpCardTab = 'main' | 'passport' | 'salary' | 'reconcile';
@@ -429,8 +430,8 @@ setPayoutModal(false);
                 </option>
               ))}
             </select>
-            <input type="date" className="date-input-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-            <input type="date" className="date-input-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+            <RuDateInput  className="date-input-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+            <RuDateInput  className="date-input-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
           </div>
           <div className="data-table-wrap" style={{ marginBottom: 16 }}>
             <div style={{ padding: '10px 14px', fontWeight: 600, fontSize: 13, borderBottom: '1px solid var(--border)', background: '#f8fafc' }}>
@@ -515,8 +516,8 @@ setPayoutModal(false);
                 </option>
               ))}
             </select>
-            <input type="date" className="date-input-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-            <input type="date" className="date-input-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+            <RuDateInput  className="date-input-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+            <RuDateInput  className="date-input-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
           </div>
           <div className="data-table-wrap">
             <table className="data-table">
@@ -602,8 +603,8 @@ setPayoutModal(false);
           <div className="filter-bar">
             <label className="inline-label">
               Месяц:
-              <input
-                type="month"
+              <RuMonthInput
+
                 className="date-input-sm"
                 value={tsMonth}
                 onChange={(e) => setTsMonth(e.target.value)}
@@ -744,8 +745,8 @@ setPayoutModal(false);
                   <div className="form-grid-3">
                     <label className="field-label">
                       Дата трудоустройства
-                      <input
-                        type="date"
+                      <RuDateInput
+
                         value={editing.data.hiredAt ?? ''}
                         onChange={(e) =>
                           setEditing({
@@ -757,8 +758,8 @@ setPayoutModal(false);
                     </label>
                     <label className="field-label">
                       Дата рождения
-                      <input
-                        type="date"
+                      <RuDateInput
+
                         value={editing.data.birthDate ?? ''}
                         onChange={(e) =>
                           setEditing({
@@ -856,8 +857,8 @@ setPayoutModal(false);
                   </label>
                   <label className="field-label">
                     Дата выдачи
-                    <input
-                      type="date"
+                    <RuDateInput
+
                       value={editing.data.passport?.issueDate ?? ''}
                       onChange={(e) =>
                         setEditing({

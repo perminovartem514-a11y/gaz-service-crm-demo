@@ -18,12 +18,20 @@ export const NON_DEDUCTING_STATUSES: ReadonlySet<StatusId> = new Set<StatusId>([
   'booked',
 ]);
 
-export function shouldDeductStock(status: StatusId): boolean {
+export function shouldDeductStock(
+  status: StatusId,
+  statuses?: { id: string; deductsStock?: boolean }[]
+): boolean {
+  const meta = statuses?.find((s) => s.id === status);
+  if (meta && typeof meta.deductsStock === 'boolean') return meta.deductsStock;
   return !NON_DEDUCTING_STATUSES.has(status);
 }
 
-export function getTargetDeductionMap(order: WorkOrder): Record<string, number> {
-  if (!shouldDeductStock(order.status)) {
+export function getTargetDeductionMap(
+  order: WorkOrder,
+  statuses?: { id: string; deductsStock?: boolean }[]
+): Record<string, number> {
+  if (!shouldDeductStock(order.status, statuses)) {
     return {};
   }
   const map: Record<string, number> = {};
@@ -45,9 +53,10 @@ export interface StockDeltaResult {
 export function applyWorkOrderStockDelta(
   warehouse: WarehouseItem[],
   prevDeducted: Record<string, number>,
-  nextOrder: WorkOrder
+  nextOrder: WorkOrder,
+  options?: { allowNegativeStock?: boolean; statuses?: { id: string; deductsStock?: boolean }[] }
 ): StockDeltaResult {
-  const target = getTargetDeductionMap(nextOrder);
+  const target = getTargetDeductionMap(nextOrder, options?.statuses);
   const allIds = new Set<string>([...Object.keys(prevDeducted), ...Object.keys(target)]);
 
   const nextDeducted: Record<string, number> = {};
@@ -71,12 +80,13 @@ export function applyWorkOrderStockDelta(
     }
 
     let actualDelta = rawDelta;
-    if (rawDelta > 0) {
+    if (rawDelta > 0 && !options?.allowNegativeStock) {
       const available = roundQty(clampNonNegative(item.stockQty));
       actualDelta = roundQty(Math.min(rawDelta, available));
     }
 
-    item.stockQty = roundQty(clampNonNegative(item.stockQty - actualDelta));
+    const nextQty = roundQty(item.stockQty - actualDelta);
+    item.stockQty = options?.allowNegativeStock ? nextQty : roundQty(clampNonNegative(nextQty));
     const recordedDeducted = roundQty(clampNonNegative(prevQty + actualDelta));
     if (recordedDeducted > 0) {
       nextDeducted[itemId] = recordedDeducted;
@@ -761,4 +771,36 @@ export function parseUpdXml(xmlText: string): UpdParsedDocument {
   }
 
   return { invoiceNumber, invoiceDate, supplierName, supplierInn, withVat: anyVat, lines };
+}
+
+
+/** delta > 0 means quantity was written off; delta < 0 means it was returned. */
+export function applyFifoForStockChanges(
+  lots: StockLot[],
+  changes: { itemId: string; delta: number }[],
+  fifoCogs: Record<string, number>,
+  prevDeducted: Record<string, number>,
+  warehouse: WarehouseItem[],
+  warehouseOf?: (itemId: string) => string | undefined
+): { lots: StockLot[]; fifoCogs: Record<string, number> } {
+  let nextLots = lots;
+  const nextCogs = { ...fifoCogs };
+  const whMap = new Map(warehouse.map((w) => [w.id, w]));
+  for (const ch of changes) {
+    const whItem = whMap.get(ch.itemId);
+    const lineWh = warehouseOf?.(ch.itemId) ?? whItem?.warehouse;
+    if (ch.delta > 0) {
+      const resFifo = consumeFifoLots(nextLots, ch.itemId, ch.delta, whItem?.purchasePrice ?? 0, lineWh);
+      nextLots = resFifo.lots;
+      nextCogs[ch.itemId] = roundMoney((nextCogs[ch.itemId] ?? 0) + resFifo.consumedCost);
+    } else if (ch.delta < 0) {
+      const restored = Math.abs(ch.delta);
+      nextLots = restoreFifoLots(nextLots, ch.itemId, restored, whItem?.purchasePrice ?? 0, lineWh);
+      const prevQty = roundQty(clampNonNegative(prevDeducted[ch.itemId] ?? 0));
+      const prevCost = nextCogs[ch.itemId] ?? 0;
+      if (prevQty <= 0 || restored >= prevQty) nextCogs[ch.itemId] = 0;
+      else nextCogs[ch.itemId] = roundMoney(prevCost * ((prevQty - restored) / prevQty));
+    }
+  }
+  return { lots: nextLots, fifoCogs: nextCogs };
 }

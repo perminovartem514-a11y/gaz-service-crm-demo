@@ -29,6 +29,7 @@ import {
 } from '../logic/categories';
 import { calcSaleTotals, inferCounterpartyKind } from '../logic/sales';
 import { escapeCsvCell } from '../logic/reports';
+import { RuDateInput } from './RuDateFields';
 
 type CardTab = 'main' | 'contracts' | 'vehicles' | 'discount' | 'appeals' | 'reconcile';
 
@@ -600,8 +601,8 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                     {editing.data.kind !== 'company' ? (
                       <label className="field-label">
                         Дата рождения
-                        <input
-                          type="date"
+                        <RuDateInput
+
                           value={editing.data.birthDate ?? ''}
                           onChange={(e) =>
                             setEditing({
@@ -1144,14 +1145,14 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
               {cardTab === 'reconcile' && (
                 <div>
                   <div className="filter-bar">
-                    <input
-                      type="date"
+                    <RuDateInput
+
                       className="date-input-sm"
                       value={dateFrom}
                       onChange={(e) => setDateFrom(e.target.value)}
                     />
-                    <input
-                      type="date"
+                    <RuDateInput
+
                       className="date-input-sm"
                       value={dateTo}
                       onChange={(e) => setDateTo(e.target.value)}

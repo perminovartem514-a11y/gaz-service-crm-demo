@@ -33,6 +33,7 @@ import {
   validateDocumentRequiredFields,
 } from '../logic/settings';
 import { PRINT_FORMS, PrintFormType, PrintPreviewModal } from './PrintPreviewModal';
+import { RuDateTimeInput } from './RuDateFields';
 
 type ModalTab = 'client' | 'services' | 'products' | 'recommendations' | 'tasks';
 
@@ -176,7 +177,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
     if (!draft.number.trim()) workOrderErrors.number = 'Укажите номер заказ-наряда.';
     const previous = allWorkOrders.find((w) => w.id === draft.id);
     const prevDed = previous?.deductedItems ?? {};
-    const target = getTargetDeductionMap(draft);
+    const target = getTargetDeductionMap(draft, settings.statuses);
     const demand: Record<string, number> = {};
     for (const [id, qty] of Object.entries(target)) {
       const d = qty - (prevDed[id] ?? 0);
@@ -196,7 +197,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
       if (!draft) return false;
       const previous = allWorkOrders.find((w) => w.id === draft.id);
       const prevDed = previous?.deductedItems ?? {};
-      const target = getTargetDeductionMap(draft);
+      const target = getTargetDeductionMap(draft, settings.statuses);
       const deductions = Object.entries(target).filter(([id, qty]) => qty > (prevDed[id] ?? 0));
       if (deductions.length > 0) {
         const status = settings.statuses.find((s) => s.id === draft.status);
@@ -636,8 +637,8 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
               <label className="wo-field-box">
                 <span>Начнется с</span>
-                <input
-                  type="datetime-local"
+                <RuDateTimeInput
+
                   value={draft.startDateTime}
                   onChange={(e) => updateDraft({ startDateTime: e.target.value })}
                 />
@@ -645,8 +646,8 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
               <label className="wo-field-box">
                 <span>Завершится</span>
-                <input
-                  type="datetime-local"
+                <RuDateTimeInput
+
                   value={draft.endDateTime}
                   onChange={(e) => updateDraft({ endDateTime: e.target.value })}
                 />

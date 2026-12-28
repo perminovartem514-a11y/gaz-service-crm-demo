@@ -21,7 +21,7 @@ import { applyPriceRounding } from './appSettings';
 
 export const COMPLETED_STATUS_IDS: ReadonlySet<StatusId> = new Set<StatusId>([
   'completed_paid',
-  'completed_sheet',
+  'completed_table',
   'completed_debt',
   'closed',
   'ready_unpaid',

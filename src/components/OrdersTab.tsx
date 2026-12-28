@@ -21,6 +21,7 @@ import {
   saveOrdersUiPrefs,
   sortWorkOrders,
 } from '../logic/orders';
+import { RuDateInput } from './RuDateFields';
 
 interface OrdersTabProps {
   workOrders: WorkOrder[];
@@ -361,8 +362,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
 
         {/* Date range */}
         <div className="orders-date-range">
-          <input
-            type="date"
+          <RuDateInput
+
             className="orders-date-input"
             aria-label="Дата с"
             title="Дата с"
@@ -370,8 +371,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             onChange={(e) => setDateFrom(e.target.value)}
           />
           <span className="orders-date-sep">—</span>
-          <input
-            type="date"
+          <RuDateInput
+
             className="orders-date-input"
             aria-label="Дата по"
             title="Дата по"

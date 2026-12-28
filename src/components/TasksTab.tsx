@@ -20,6 +20,7 @@ import {
   nowLocalIso,
   todayIso,
 } from '../logic/tasks';
+import { RuDateInput } from './RuDateFields';
 
 interface TasksTabProps {
   tasks: CrmTask[];
@@ -313,15 +314,15 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               </option>
             ))}
         </select>
-        <input
-          type="date"
+        <RuDateInput
+
           className="date-input-sm"
           value={dateFrom}
           onChange={(e) => setDateFrom(e.target.value)}
           aria-label="Срок с"
         />
-        <input
-          type="date"
+        <RuDateInput
+
           className="date-input-sm"
           value={dateTo}
           onChange={(e) => setDateTo(e.target.value)}
@@ -617,8 +618,8 @@ export const TasksTab: React.FC<TasksTabProps> = ({
               <div className="form-grid-3">
                 <label className="field-label">
                   Срок
-                  <input
-                    type="date"
+                  <RuDateInput
+
                     value={editingTask.data.dueDate ?? ''}
                     onChange={(e) =>
                       setEditingTask({

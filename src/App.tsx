@@ -47,6 +47,7 @@ import {
   buildInitialStockLots,
   checkNegativeStock,
   consumeFifoLots,
+  applyFifoForStockChanges,
   getTargetDeductionMap,
   restoreFifoLots,
   revertWorkOrderStock,
@@ -261,6 +262,34 @@ export const App: React.FC = () => {
   }, [crm]);
 
   useEffect(() => {
+    const allowsNegative = (el: HTMLInputElement) => {
+      const min = el.getAttribute('min');
+      return min !== null && Number(min) < 0;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target;
+      if (!(el instanceof HTMLInputElement) || el.type !== 'number') return;
+      if (e.key === 'e' || e.key === 'E' || e.key === '+') e.preventDefault();
+      if (e.key === '-' && !allowsNegative(el)) e.preventDefault();
+    };
+    const onInput = (e: Event) => {
+      const el = e.target;
+      if (!(el instanceof HTMLInputElement) || el.type !== 'number') return;
+      if (!allowsNegative(el) && el.value !== '' && Number(el.value) < 0) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(el, '0');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('input', onInput, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('input', onInput, true);
+    };
+  }, []);
+
+  useEffect(() => {
     const ui = crm.settings.interfaceSettings;
     setActiveDateFormat(ui?.dateFormat);
     const root = document.documentElement;
@@ -378,7 +407,7 @@ export const App: React.FC = () => {
       date: currentDate,
       startMin: 10 * 60,
       endMin: 12 * 60,
-      status: crm.settings.workOrderDefaults?.status || 'booked',
+      status: crm.settings.workOrderDefaults?.status || 'preliminary',
       ...preset,
     });
     setModalOpen(true);
@@ -395,7 +424,7 @@ export const App: React.FC = () => {
     const wo: WorkOrder = {
       id: makeId('wo'),
       number: num,
-      status: crm.settings.workOrderDefaults?.status || 'booked',
+      status: crm.settings.workOrderDefaults?.status || 'preliminary',
       startDateTime: `${currentDate}T10:00`,
       endDateTime: `${currentDate}T12:00`,
       complexity: crm.settings.workOrderDefaults?.complexity || '',
@@ -453,7 +482,7 @@ export const App: React.FC = () => {
     // Check negative stock rule before mutating state
     const existingPre = crm.workOrders.find((w) => w.id === draft.id);
     const prevDedPre = existingPre?.deductedItems ?? {};
-    const targetDedPre = getTargetDeductionMap(draft);
+    const targetDedPre = getTargetDeductionMap(draft, crm.settings.statuses);
     const netDemandPre: Record<string, number> = {};
     for (const [itemId, tgt] of Object.entries(targetDedPre)) {
       const d = tgt - (prevDedPre[itemId] ?? 0);
@@ -472,40 +501,23 @@ export const App: React.FC = () => {
     setCrm((prev) => {
       const existing = prev.workOrders.find((w) => w.id === draft.id);
       const prevDeducted = existing?.deductedItems ?? {};
-      const deltaRes = applyWorkOrderStockDelta(prev.warehouse, prevDeducted, draft);
+      const deltaRes = applyWorkOrderStockDelta(prev.warehouse, prevDeducted, draft, { allowNegativeStock: Boolean(prev.settings.allowNegativeStock), statuses: prev.settings.statuses });
 
       // Update FIFO stock lots & record FIFO COGS per item
       let nextLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
       const fifoCogs: Record<string, number> = { ...(existing?.fifoCogsByItem ?? {}) };
       const whMap = new Map(prev.warehouse.map((w) => [w.id, w]));
 
-      for (const ch of deltaRes.changes) {
-        const whItem = whMap.get(ch.itemId);
-        const lineWh = draft.products.find((p) => p.itemId === ch.itemId)?.warehouse ?? whItem?.warehouse;
-        if (ch.delta < 0) {
-          // Stock decreased (consumed)
-          const resFifo = consumeFifoLots(
-            nextLots,
-            ch.itemId,
-            Math.abs(ch.delta),
-            whItem?.purchasePrice ?? 0,
-            lineWh
-          );
-          nextLots = resFifo.lots;
-          fifoCogs[ch.itemId] = (fifoCogs[ch.itemId] ?? 0) + resFifo.consumedCost;
-        } else if (ch.delta > 0) {
-          // Stock restored
-          nextLots = restoreFifoLots(
-            nextLots,
-            ch.itemId,
-            ch.delta,
-            whItem?.purchasePrice ?? 0,
-            lineWh
-          );
-          const avgCost = whItem?.purchasePrice ?? 0;
-          fifoCogs[ch.itemId] = Math.max(0, (fifoCogs[ch.itemId] ?? 0) - ch.delta * avgCost);
-        }
-      }
+      const fifoApplied = applyFifoForStockChanges(
+        nextLots,
+        deltaRes.changes,
+        fifoCogs,
+        prevDeducted,
+        prev.warehouse,
+        (itemId) => draft.products.find((p) => p.itemId === itemId)?.warehouse
+      );
+      nextLots = fifoApplied.lots;
+      Object.assign(fifoCogs, fifoApplied.fifoCogs);
 
       const savedOrder: WorkOrder = {
         ...draft,
@@ -514,7 +526,10 @@ export const App: React.FC = () => {
         products: draft.products.map((p) => {
           const itemCost = fifoCogs[p.itemId];
           if (typeof itemCost === 'number' && itemCost > 0) {
-            return { ...p, fifoCostTotal: itemCost };
+            const same = draft.products.filter((x) => x.itemId === p.itemId && x.stockGroup !== 'client');
+            const qtySum = same.reduce((n, x) => n + (x.qty || 0), 0);
+            const share = qtySum > 0 ? itemCost * ((p.qty || 0) / qtySum) : itemCost;
+            return { ...p, fifoCostTotal: Math.round(share * 100) / 100 };
           }
           return p;
         }),
@@ -625,6 +640,21 @@ export const App: React.FC = () => {
   };
 
   const handleChangeWorkOrderStatus = (orderId: string, nextStatus: StatusId) => {
+    const current = crm.workOrders.find((w) => w.id === orderId);
+    if (current && current.status !== nextStatus) {
+      const targetDed = getTargetDeductionMap({ ...current, status: nextStatus }, crm.settings.statuses);
+      const prevDed = current.deductedItems ?? {};
+      const demand: Record<string, number> = {};
+      for (const [itemId, qty] of Object.entries(targetDed)) {
+        const d = qty - (prevDed[itemId] ?? 0);
+        if (d > 0) demand[itemId] = d;
+      }
+      const neg = checkNegativeStock(crm.warehouse, demand, Boolean(crm.settings.allowNegativeStock));
+      if (!neg.ok) {
+        showToast(neg.errors[0]);
+        return;
+      }
+    }
     setCrm((prev) => {
       const target = prev.workOrders.find((w) => w.id === orderId);
       if (!target || target.status === nextStatus) return prev;
@@ -632,15 +662,27 @@ export const App: React.FC = () => {
       const deltaRes = applyWorkOrderStockDelta(
         prev.warehouse,
         target.deductedItems ?? {},
-        updatedDraft
+        updatedDraft,
+        { allowNegativeStock: Boolean(prev.settings.allowNegativeStock), statuses: prev.settings.statuses }
+      );
+      const baseLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      const fifoApplied = applyFifoForStockChanges(
+        baseLots,
+        deltaRes.changes,
+        target.fifoCogsByItem ?? {},
+        target.deductedItems ?? {},
+        prev.warehouse,
+        (itemId) => target.products.find((p) => p.itemId === itemId)?.warehouse
       );
       const savedOrder: WorkOrder = {
         ...updatedDraft,
         deductedItems: deltaRes.deductedItems,
+        fifoCogsByItem: fifoApplied.fifoCogs,
       };
       return {
         ...prev,
         warehouse: deltaRes.warehouse,
+        stockLots: fifoApplied.lots,
         workOrders: prev.workOrders.map((w) => (w.id === orderId ? savedOrder : w)),
         bookings: prev.bookings.map((b) =>
           b.workOrderId === orderId || b.id === target.bookingId
@@ -689,7 +731,7 @@ export const App: React.FC = () => {
       const workOrders = prev.workOrders.map((order) => {
         if (order.status !== id) return order;
         const updated = { ...order, status: transferTo };
-        const delta = applyWorkOrderStockDelta(warehouse, order.deductedItems ?? {}, updated);
+        const delta = applyWorkOrderStockDelta(warehouse, order.deductedItems ?? {}, updated, { allowNegativeStock: Boolean(prev.settings.allowNegativeStock), statuses: prev.settings.statuses });
         warehouse = delta.warehouse;
         return { ...updated, deductedItems: delta.deductedItems };
       });
@@ -743,9 +785,15 @@ export const App: React.FC = () => {
       const target = prev.workOrders.find((w) => w.id === orderId);
       if (!target) return prev;
       const restoredWarehouse = revertWorkOrderStock(prev.warehouse, target);
+      let lots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      for (const [itemId, qty] of Object.entries(target.deductedItems ?? {})) {
+        const whItem = prev.warehouse.find((w) => w.id === itemId);
+        lots = restoreFifoLots(lots, itemId, qty, whItem?.purchasePrice ?? 0, whItem?.warehouse);
+      }
       return {
         ...prev,
         warehouse: restoredWarehouse,
+        stockLots: lots,
         workOrders: prev.workOrders.filter((w) => w.id !== orderId),
         bookings: prev.bookings.filter(
           (b) => b.workOrderId !== orderId && b.id !== target.bookingId
@@ -870,8 +918,20 @@ export const App: React.FC = () => {
     setCrm((prev) => {
       const res = applyMultiLineAdjustment(prev.warehouse, prev.adjustments, input);
       if (!res.adjustment) return prev;
+      let lots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      for (const line of res.adjustment.lines ?? []) {
+        const before = prev.warehouse.find((w) => w.id === line.itemId);
+        const after = res.warehouse.find((w) => w.id === line.itemId);
+        if (!before || !after) continue;
+        const diff = after.stockQty - before.stockQty;
+        if (diff < 0) {
+          lots = consumeFifoLots(lots, line.itemId, Math.abs(diff), before.purchasePrice, before.warehouse).lots;
+        } else if (diff > 0) {
+          lots = restoreFifoLots(lots, line.itemId, diff, line.price || before.purchasePrice, before.warehouse);
+        }
+      }
       showToast('Сохранено: корректировка №' + (res.adjustment.number ?? '') + ' применена к остаткам');
-      return { ...prev, warehouse: res.warehouse, adjustments: res.adjustments };
+      return { ...prev, warehouse: res.warehouse, adjustments: res.adjustments, stockLots: lots };
     });
   };
 
@@ -927,9 +987,15 @@ export const App: React.FC = () => {
       const existing = prev.sales.find((s) => s.id === saleId);
       if (!existing) return prev;
       const stockRes = applySaleStockDelta(prev.warehouse, existing.deductedItems ?? {}, null);
+      let lots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      for (const [itemId, qty] of Object.entries(existing.deductedItems ?? {})) {
+        const whItem = prev.warehouse.find((w) => w.id === itemId);
+        lots = restoreFifoLots(lots, itemId, qty, whItem?.purchasePrice ?? 0, whItem?.warehouse);
+      }
       return {
         ...prev,
         warehouse: stockRes.warehouse,
+        stockLots: lots,
         sales: prev.sales.filter((s) => s.id !== saleId),
       };
     });
@@ -989,12 +1055,30 @@ export const App: React.FC = () => {
 
   // Contractor handlers
   const handleSaveClient = (client: ClientRecord, isNew: boolean) => {
-    setCrm((prev) => ({
+    setCrm((prev) => {
+      const prevClient = prev.clients.find((c) => c.id === client.id);
+      const renamed = Boolean(prevClient && prevClient.name !== client.name);
+      const match = (id: string | undefined, name: string) =>
+        id === client.id || (!id && Boolean(prevClient) && name === prevClient?.name);
+      return {
       ...prev,
       clients: isNew
         ? [client, ...prev.clients]
         : prev.clients.map((c) => (c.id === client.id ? client : c)),
-    }));
+      workOrders: renamed
+        ? prev.workOrders.map((w) => (match(w.clientId, w.clientName) ? { ...w, clientName: client.name, clientId: client.id } : w))
+        : prev.workOrders,
+      bookings: renamed
+        ? prev.bookings.map((b) => (prevClient && b.client === prevClient.name ? { ...b, client: client.name } : b))
+        : prev.bookings,
+      sales: renamed
+        ? prev.sales.map((sale) => (match(sale.clientId, sale.clientName) ? { ...sale, clientName: client.name, clientId: client.id } : sale))
+        : prev.sales,
+      customerOrders: renamed
+        ? (prev.customerOrders ?? []).map((o) => (match(o.clientId, o.clientName) ? { ...o, clientName: client.name, clientId: client.id } : o))
+        : prev.customerOrders,
+      };
+    });
     showToast('Сохранено: контрагент «' + client.name + '»');
   };
 
@@ -1008,12 +1092,29 @@ export const App: React.FC = () => {
 
   // Staff handlers
   const handleSaveStaff = (member: StaffMember, isNew: boolean) => {
-    setCrm((prev) => ({
+    setCrm((prev) => {
+      const prevMember = prev.staff.find((s) => s.id === member.id);
+      const renamed = Boolean(prevMember && prevMember.name !== member.name);
+      return {
       ...prev,
       staff: isNew
         ? [member, ...prev.staff]
         : prev.staff.map((s) => (s.id === member.id ? member : s)),
-    }));
+      workOrders: renamed
+        ? prev.workOrders.map((w) => ({
+            ...w,
+            services: w.services.map((l) => (l.executorId === member.id ? { ...l, executorName: member.name } : l)),
+          }))
+        : prev.workOrders,
+      tasks: renamed
+        ? prev.tasks.map((t) => ({
+            ...t,
+            ...(t.assigneeId === member.id ? { assigneeName: member.name } : {}),
+            ...(t.responsibleId === member.id ? { responsibleName: member.name } : {}),
+          }))
+        : prev.tasks,
+      };
+    });
     showToast('Сохранено: сотрудник «' + member.name + '»');
   };
 
