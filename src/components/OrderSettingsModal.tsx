@@ -21,6 +21,8 @@ import {
   makeId,
 } from '../types';
 import { REQUIRED_FIELD_LABELS, ROLE_LABELS, SECTION_LABELS } from '../logic/settings';
+import { StatusCatalogEditor } from './StatusCatalogEditor';
+import { applyStatusAppearance, validateStatusLabel } from '../logic/statusCatalog';
 
 export type SettingsLeftSection =
   | 'requisites'
@@ -51,6 +53,9 @@ interface OrderSettingsModalProps {
   onClose: () => void;
   onUpdateSettings: (next: CrmSettings) => void;
   onAddVehicleToFirstClient?: (model: string, plate: string, vin: string, year: string) => void;
+  initialStatusFocus?: 'booking' | 'orders' | null;
+  statusUsage?: { bookings: { status: string }[]; workOrders: { status: string }[] };
+  onDeleteOrderStatus?: (id: string, transferTo: string) => string | null;
 }
 
 const LEFT_MENU: { id: LeftSection; label: string }[] = [
@@ -92,13 +97,26 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
   onClose,
   onUpdateSettings,
   onAddVehicleToFirstClient,
+  initialStatusFocus = null,
+  statusUsage,
+  onDeleteOrderStatus,
 }) => {
   const [leftSection, setLeftSection] = useState<LeftSection>(initialSection ?? 'general');
   useEffect(() => {
     if (open && initialSection) {
       setLeftSection(initialSection);
     }
-  }, [open, initialSection]);
+    if (open && initialStatusFocus === 'orders') {
+      setLeftSection('orders');
+      setSubTab('statuses');
+    }
+    if (open && initialStatusFocus === 'booking') {
+      setLeftSection('calendar');
+      window.setTimeout(() => {
+        document.getElementById('booking-statuses-settings')?.scrollIntoView({ block: 'start' });
+      }, 50);
+    }
+  }, [open, initialSection, initialStatusFocus]);
 
   // Extra state for Splus Global Settings
   const [newCardProdPct, setNewCardProdPct] = useState('3');
@@ -402,99 +420,50 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                   )}
 
                   {subTab === 'statuses' && (
-                    <div>
-                      <form className="settings-inline-form" onSubmit={handleAddStatus}>
-                        <input
-                          type="color"
-                          className="color-picker-input"
-                          value={newStatusColor}
-                          onChange={(e) => setNewStatusColor(e.target.value)}
-                          title="Цвет статуса"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Название нового статуса..."
-                          value={newStatusLabel}
-                          onChange={(e) => setNewStatusLabel(e.target.value)}
-                        />
-                        <button type="submit" className="btn-accent">
-                          + Добавить статус
-                        </button>
-                      </form>
-
-                      <div className="settings-list">
-                        <div className="settings-list-head">
-                          Позиция и название ({settings.statuses.length})
-                        </div>
-                        {settings.statuses.map((s, idx) => (
-                          <div key={s.id} className="settings-list-row">
-                            {editingStatusId === s.id ? (
-                              <div className="settings-edit-inline">
-                                <input
-                                  type="color"
-                                  className="color-picker-input"
-                                  value={editStatusColor}
-                                  onChange={(e) => setEditStatusColor(e.target.value)}
-                                />
-                                <input
-                                  type="text"
-                                  value={editStatusLabel}
-                                  onChange={(e) => setEditStatusLabel(e.target.value)}
-                                />
-                                <button
-                                  type="button"
-                                  className="btn-primary btn-xs"
-                                  onClick={() => handleSaveStatusEdit(s.id)}
-                                >
-                                  Сохранить
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-secondary btn-xs"
-                                  onClick={() => setEditingStatusId(null)}
-                                >
-                                  Отмена
-                                </button>
-                              </div>
-                            ) : (
-                              <>
-                                <div className="settings-status-cell">
-                                  <span className="settings-pos-num">{idx + 1}.</span>
-                                  <span
-                                    className="status-dot"
-                                    style={{ backgroundColor: s.color }}
-                                  />
-                                  <span>{s.label}</span>
-                                </div>
-                                <div className="settings-row-actions">
-                                  <button
-                                    type="button"
-                                    className="icon-action-btn"
-                                    title="Редактировать"
-                                    onClick={() => {
-                                      setEditingStatusId(s.id);
-                                      setEditStatusLabel(s.label);
-                                      setEditStatusColor(s.color);
-                                    }}
-                                  >
-                                    ✎
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-action-btn danger"
-                                    title="Удалить"
-                                    disabled={settings.statuses.length <= 1}
-                                    onClick={() => handleDeleteStatus(s.id)}
-                                  >
-                                    ✕
-                                  </button>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    <StatusCatalogEditor
+                      title="Статусы заказ-нарядов"
+                      hint="Эти же статусы используются у записей в календаре. Порядок здесь задаёт порядок в списках и на доске."
+                      kind="orders"
+                      statuses={settings.statuses}
+                      countFor={(id) =>
+                        (statusUsage?.workOrders.filter((w) => w.status === id).length ?? 0) +
+                        (statusUsage?.bookings.filter((b) => b.status === id).length ?? 0)
+                      }
+                      countText={(n) => n + ' ' + pluralDocs(n)}
+                      onAdd={(label, color) => {
+                        const err = validateStatusLabel(settings.statuses, label);
+                        if (err) return err;
+                        const st: StatusMeta = {
+                          id: makeId('st'),
+                          label,
+                          shortLabel: label.length > 22 ? label.slice(0, 22) + '…' : label,
+                          color,
+                          hoverColor: color,
+                          softBg: '#f8fafc',
+                          textColor: '#1f2937',
+                          deductsStock: true,
+                        };
+                        update({ statuses: [...settings.statuses, applyStatusAppearance(st, label, color)] });
+                        return null;
+                      }}
+                      onUpdate={(id, label, color) => {
+                        const err = validateStatusLabel(settings.statuses, label, id);
+                        if (err) return err;
+                        update({
+                          statuses: settings.statuses.map((item) =>
+                            item.id === id ? applyStatusAppearance(item, label, color) : item
+                          ),
+                        });
+                        return null;
+                      }}
+                      onReorder={(next) => {
+                        const byId = new Map(settings.statuses.map((item) => [item.id, item]));
+                        update({
+                          statuses: next.map((item) => byId.get(item.id)).filter((item): item is StatusMeta => Boolean(item)),
+                        });
+                      }}
+                      onDelete={(id, transferTo) => onDeleteOrderStatus ? onDeleteOrderStatus(id, transferTo) : 'Удаление недоступно'}
+                    />
                   )}
 
                   {subTab === 'adSources' && (
@@ -1021,6 +990,50 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                     />
                   </label>
 
+                  <div id="booking-statuses-settings">
+                    <StatusCatalogEditor
+                      title="Статусы записи"
+                      hint="Статусы записей клиентов в календаре. Цвет статуса виден на карточке записи. Можно добавить, переименовать, сменить цвет, поменять порядок и удалить с переводом записей."
+                      kind="orders"
+                      statuses={settings.statuses}
+                      countFor={(id) => statusUsage?.bookings.filter((b) => b.status === id).length ?? 0}
+                      countText={(n) => n + ' ' + pluralBookings(n)}
+                      onAdd={(label, color) => {
+                        const err = validateStatusLabel(settings.statuses, label);
+                        if (err) return err;
+                        const st: StatusMeta = {
+                          id: makeId('st'),
+                          label,
+                          shortLabel: label.length > 22 ? label.slice(0, 22) + '…' : label,
+                          color,
+                          hoverColor: color,
+                          softBg: '#f8fafc',
+                          textColor: '#1f2937',
+                          deductsStock: true,
+                        };
+                        update({ statuses: [...settings.statuses, applyStatusAppearance(st, label, color)] });
+                        return null;
+                      }}
+                      onUpdate={(id, label, color) => {
+                        const err = validateStatusLabel(settings.statuses, label, id);
+                        if (err) return err;
+                        update({
+                          statuses: settings.statuses.map((item) =>
+                            item.id === id ? applyStatusAppearance(item, label, color) : item
+                          ),
+                        });
+                        return null;
+                      }}
+                      onReorder={(next) => {
+                        const byId = new Map(settings.statuses.map((item) => [item.id, item]));
+                        update({
+                          statuses: next.map((item) => byId.get(item.id)).filter((item): item is StatusMeta => Boolean(item)),
+                        });
+                      }}
+                      onDelete={(id, transferTo) => onDeleteOrderStatus ? onDeleteOrderStatus(id, transferTo) : 'Удаление недоступно'}
+                    />
+                  </div>
+
                   <div className="settings-list">
                     <div className="settings-list-head">Отображаемые посты в календаре (Неделя / День)</div>
                     {settings.posts.map((p) => (
@@ -1313,3 +1326,21 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
     </div>
   );
 };
+
+function pluralDocs(n: number): string {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return 'документов';
+  if (last === 1) return 'документ';
+  if (last >= 2 && last <= 4) return 'документа';
+  return 'документов';
+}
+
+function pluralBookings(n: number): string {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return 'записей';
+  if (last === 1) return 'запись';
+  if (last >= 2 && last <= 4) return 'записи';
+  return 'записей';
+}

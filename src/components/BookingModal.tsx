@@ -20,6 +20,7 @@ interface BookingModalProps {
   onSave: (booking: Omit<Booking, 'id'> & { id?: string }) => void;
   onDelete?: (id: string) => void;
   onOpenWorkOrder?: (booking: Booking) => void;
+  onConfigureStatuses?: () => void;
 }
 
 const VEHICLES = [
@@ -41,6 +42,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   onSave,
   onDelete,
   onOpenWorkOrder,
+  onConfigureStatuses,
 }) => {
   const [postId, setPostId] = useState<number>(initial.postId ?? posts[0]?.id ?? 1);
   const [date, setDate] = useState(initial.date ?? '');
@@ -148,23 +150,30 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           <div className="form-row">
             <label className="form-field">
               <span>Статус записи</span>
-              <div className="status-picker">
-                {statuses.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className={`status-chip ${status === s.id ? 'active' : ''}`}
-                    style={
-                      status === s.id
-                        ? { backgroundColor: s.color, borderColor: s.color, color: '#fff' }
-                        : undefined
+              <div className="booking-status-select-row">
+                <span
+                  className="status-dot"
+                  style={{ backgroundColor: statuses.find((s) => s.id === status)?.color ?? '#64748b' }}
+                />
+                <select
+                  className="booking-status-select"
+                  aria-label="Статус записи"
+                  value={statuses.some((s) => s.id === status) ? status : statuses[0]?.id ?? ''}
+                  onChange={(e) => {
+                    if (e.target.value === '__configure_statuses__') {
+                      onConfigureStatuses?.();
+                      return;
                     }
-                    onClick={() => setStatus(s.id)}
-                  >
-                    <span className="status-dot" style={{ backgroundColor: s.color }} />
-                    {s.label}
-                  </button>
-                ))}
+                    setStatus(e.target.value);
+                  }}
+                >
+                  {statuses.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                  <option value="__configure_statuses__">Настроить статусы…</option>
+                </select>
               </div>
             </label>
           </div>

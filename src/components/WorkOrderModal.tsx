@@ -44,6 +44,7 @@ interface WorkOrderModalProps {
   onSave: (order: WorkOrder) => void;
   onDelete?: (orderId: string) => void;
   onQuickCreateClient?: (client: ClientRecord) => void;
+  onConfigureStatuses?: () => void;
 }
 
 export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
@@ -59,6 +60,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   onSave,
   onDelete,
   onQuickCreateClient,
+  onConfigureStatuses,
 }) => {
   const [draft, setDraft] = useState<WorkOrder | null>(null);
   const [activeTab, setActiveTab] = useState<ModalTab>('client');
@@ -555,13 +557,20 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 <span>Статус</span>
                 <select
                   value={draft.status}
-                  onChange={(e) => updateDraft({ status: e.target.value as StatusId })}
+                  onChange={(e) => {
+                    if (e.target.value === '__configure_statuses__') {
+                      onConfigureStatuses?.();
+                      return;
+                    }
+                    updateDraft({ status: e.target.value as StatusId });
+                  }}
                 >
                   {settings.statuses.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.label}
                     </option>
                   ))}
+                  <option value="__configure_statuses__">Настроить статусы…</option>
                 </select>
               </label>
 

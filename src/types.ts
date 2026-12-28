@@ -158,6 +158,10 @@ export interface CrmSettings {
   rolePermissions?: RolePermissionMatrix;
   activeRoleId?: RoleId;
   calendarSettings?: CalendarSettings;
+  /** Справочники статусов продаж, заказов клиентов и задач. Заказ-наряды хранят статусы в statuses. */
+  saleStatuses?: { id: string; label: string; color: string }[];
+  customerOrderStatuses?: { id: string; label: string; color: string }[];
+  taskStatuses?: { id: string; label: string; color: string }[];
 }
 
 export interface Booking {
@@ -432,7 +436,7 @@ export interface WorkOrderTask {
   assigneeName: string;
   done: boolean;
   createdAt?: string;
-  status?: 'Новая' | 'В работе' | 'Выполнена';
+  status?: TaskStatus;
   qty?: number;
   price?: number;
 }
@@ -590,7 +594,7 @@ export interface SupplierOrder {
   status: 'ordered' | 'received';
 }
 
-export type SaleStatus = 'draft' | 'shipped' | 'cancelled';
+export type SaleStatus = string;
 export type SaleKind = 'retail' | 'wholesale';
 
 export const SALE_STATUS_LABELS: Record<SaleStatus, string> = {
@@ -633,7 +637,7 @@ export interface Sale {
   discountCard?: string;
 }
 
-export type CustomerOrderStatus = 'new' | 'ordered' | 'ready' | 'shipped' | 'cancelled';
+export type CustomerOrderStatus = string;
 
 export const CUSTOMER_ORDER_STATUS_LABELS: Record<CustomerOrderStatus, string> = {
   new: 'Новый',
@@ -658,7 +662,7 @@ export interface CustomerOrder {
   linkedSaleId?: string;
 }
 
-export type TaskStatus = 'Новая' | 'В работе' | 'Выполнена';
+export type TaskStatus = string;
 export type TaskPriority = 'low' | 'normal' | 'high';
 
 export const TASK_STATUSES: TaskStatus[] = ['Новая', 'В работе', 'Выполнена'];

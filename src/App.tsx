@@ -52,6 +52,12 @@ import { mirrorTasksIntoOrders, replaceOrderTasks } from './logic/tasks';
 import { mergeServices } from './logic/linking';
 import { duplicateWorkOrder } from './logic/orders';
 import { loadStateFromStorage, saveStateToStorage } from './logic/storage';
+import {
+  addCategory,
+  deleteCategory,
+  renameCategory,
+} from './logic/categories';
+import { deleteBlockReason } from './logic/statusCatalog';
 import { ROLE_LABELS, canAccessSection } from './logic/settings';
 import {
   CalendarIcon,
@@ -186,10 +192,18 @@ export const App: React.FC = () => {
   const [backupOpen, setBackupOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsLeftSection>('general');
+  const [settingsStatusFocus, setSettingsStatusFocus] = useState<'booking' | 'orders' | null>(null);
   const [showCalendarTasks, setShowCalendarTasks] = useState(false);
 
   const openSettings = (sec: SettingsLeftSection = 'general') => {
     setSettingsSection(sec);
+    setSettingsStatusFocus(null);
+    setSettingsModalOpen(true);
+  };
+
+  const openStatusSettings = (focus: 'booking' | 'orders') => {
+    setSettingsSection(focus === 'booking' ? 'calendar' : 'orders');
+    setSettingsStatusFocus(focus);
     setSettingsModalOpen(true);
   };
 
@@ -540,6 +554,37 @@ export const App: React.FC = () => {
     });
     const st = getStatusMeta(activeStatuses, nextStatus);
     showToast(`Статус изменён: ${st.shortLabel}`);
+  };
+
+
+  const handleDeleteOrderStatus = (id: string, transferTo: string): string | null => {
+    const list = crm.settings.statuses;
+    const blocked = deleteBlockReason('orders', list, id);
+    if (blocked) return blocked;
+    if (!transferTo || transferTo === id || !list.some((s) => s.id === transferTo)) {
+      return 'Выберите статус, в который перевести записи';
+    }
+    setCrm((prev) => {
+      let warehouse = prev.warehouse;
+      const workOrders = prev.workOrders.map((order) => {
+        if (order.status !== id) return order;
+        const updated = { ...order, status: transferTo };
+        const delta = applyWorkOrderStockDelta(warehouse, order.deductedItems ?? {}, updated);
+        warehouse = delta.warehouse;
+        return { ...updated, deductedItems: delta.deductedItems };
+      });
+      return {
+        ...prev,
+        warehouse,
+        workOrders,
+        bookings: prev.bookings.map((b) => (b.status === id ? { ...b, status: transferTo } : b)),
+        settings: {
+          ...prev.settings,
+          statuses: prev.settings.statuses.filter((s) => s.id !== id),
+        },
+      };
+    });
+    return null;
   };
 
   const handleUpdateSettings = (nextSettings: CrmSettings) => {
@@ -1253,12 +1298,52 @@ export const App: React.FC = () => {
               stockLots={crm.stockLots ?? []}
               settings={crm.settings}
               categories={crm.warehouseCategories ?? []}
-              onAddCategory={(name) =>
+              onAddCategory={(name, parentPath) => {
+                const res = addCategory(
+                  crm.warehouseCategories ?? [],
+                  crm.warehouse.map((w) => w.category),
+                  name,
+                  parentPath ?? null
+                );
+                if (!res.ok) return res.error;
+                setCrm((prev) => ({ ...prev, warehouseCategories: res.categories }));
+                return null;
+              }}
+              onRenameCategory={(path, newName) => {
+                const res = renameCategory(
+                  crm.warehouseCategories ?? [],
+                  crm.warehouse.map((w) => w.category),
+                  path,
+                  newName
+                );
+                if (!res.ok) return res.error;
                 setCrm((prev) => ({
                   ...prev,
-                  warehouseCategories: Array.from(new Set([...(prev.warehouseCategories ?? []), name])),
-                }))
-              }
+                  warehouseCategories: res.categories,
+                  warehouse: prev.warehouse.map((w, i) => ({
+                    ...w,
+                    category: res.itemCategories[i] ?? w.category,
+                  })),
+                }));
+                return null;
+              }}
+              onDeleteCategory={(path) => {
+                const res = deleteCategory(
+                  crm.warehouseCategories ?? [],
+                  crm.warehouse.map((w) => w.category),
+                  path
+                );
+                if (!res.ok) return res.error;
+                setCrm((prev) => ({
+                  ...prev,
+                  warehouseCategories: res.categories,
+                  warehouse: prev.warehouse.map((w, i) => ({
+                    ...w,
+                    category: res.itemCategories[i] ?? w.category,
+                  })),
+                }));
+                return null;
+              }}
               onSaveItem={handleSaveWarehouseItem}
               onDeleteItem={handleDeleteWarehouseItem}
               onRestoreItem={handleRestoreWarehouseItem}
@@ -1279,12 +1364,52 @@ export const App: React.FC = () => {
               settings={crm.settings}
               categories={crm.serviceCategories ?? []}
               complexities={crm.settings.complexities}
-              onAddCategory={(name) =>
+              onAddCategory={(name, parentPath) => {
+                const res = addCategory(
+                  crm.serviceCategories ?? [],
+                  crm.services.map((s) => s.category),
+                  name,
+                  parentPath ?? null
+                );
+                if (!res.ok) return res.error;
+                setCrm((prev) => ({ ...prev, serviceCategories: res.categories }));
+                return null;
+              }}
+              onRenameCategory={(path, newName) => {
+                const res = renameCategory(
+                  crm.serviceCategories ?? [],
+                  crm.services.map((s) => s.category),
+                  path,
+                  newName
+                );
+                if (!res.ok) return res.error;
                 setCrm((prev) => ({
                   ...prev,
-                  serviceCategories: Array.from(new Set([...(prev.serviceCategories ?? []), name])),
-                }))
-              }
+                  serviceCategories: res.categories,
+                  services: prev.services.map((s, i) => ({
+                    ...s,
+                    category: res.itemCategories[i] ?? s.category,
+                  })),
+                }));
+                return null;
+              }}
+              onDeleteCategory={(path) => {
+                const res = deleteCategory(
+                  crm.serviceCategories ?? [],
+                  crm.services.map((s) => s.category),
+                  path
+                );
+                if (!res.ok) return res.error;
+                setCrm((prev) => ({
+                  ...prev,
+                  serviceCategories: res.categories,
+                  services: prev.services.map((s, i) => ({
+                    ...s,
+                    category: res.itemCategories[i] ?? s.category,
+                  })),
+                }));
+                return null;
+              }}
               onSaveService={handleSaveService}
               onDeleteService={handleDeleteService}
               onMergeServices={handleMergeServices}
@@ -1299,12 +1424,52 @@ export const App: React.FC = () => {
               discountCards={crm.settings.discountCards}
               settings={crm.settings}
               categories={crm.contractorCategories ?? []}
-              onAddCategory={(name) =>
+              onAddCategory={(name, parentPath) => {
+                const res = addCategory(
+                  ['Клиенты', 'Корпоративные клиенты', 'Поставщики', ...(crm.contractorCategories ?? [])],
+                  crm.clients.map((c) => c.category || 'Клиенты'),
+                  name,
+                  parentPath ?? null
+                );
+                if (!res.ok) return res.error;
+                setCrm((prev) => ({ ...prev, contractorCategories: res.categories }));
+                return null;
+              }}
+              onRenameCategory={(path, newName) => {
+                const res = renameCategory(
+                  ['Клиенты', 'Корпоративные клиенты', 'Поставщики', ...(crm.contractorCategories ?? [])],
+                  crm.clients.map((c) => c.category || 'Клиенты'),
+                  path,
+                  newName
+                );
+                if (!res.ok) return res.error;
                 setCrm((prev) => ({
                   ...prev,
-                  contractorCategories: Array.from(new Set([...(prev.contractorCategories ?? []), name])),
-                }))
-              }
+                  contractorCategories: res.categories,
+                  clients: prev.clients.map((c, i) => ({
+                    ...c,
+                    category: res.itemCategories[i] ?? c.category,
+                  })),
+                }));
+                return null;
+              }}
+              onDeleteCategory={(path) => {
+                const res = deleteCategory(
+                  ['Клиенты', 'Корпоративные клиенты', 'Поставщики', ...(crm.contractorCategories ?? [])],
+                  crm.clients.map((c) => c.category || 'Клиенты'),
+                  path
+                );
+                if (!res.ok) return res.error;
+                setCrm((prev) => ({
+                  ...prev,
+                  contractorCategories: res.categories,
+                  clients: prev.clients.map((c, i) => ({
+                    ...c,
+                    category: res.itemCategories[i] ?? c.category,
+                  })),
+                }));
+                return null;
+              }}
               onSaveClient={handleSaveClient}
               onDeleteClient={handleDeleteClient}
               onCreateWorkOrderForClient={(c, v) =>
@@ -1856,7 +2021,7 @@ export const App: React.FC = () => {
                                   <div
                                     key={b.id}
                                     className="week-card"
-                                    style={{ backgroundColor: b.color || st.color }}
+                                    style={{ backgroundColor: st.color }}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       openEdit(b);
@@ -1913,7 +2078,7 @@ export const App: React.FC = () => {
                               <div
                                 key={b.id}
                                 className="month-pill"
-                                style={{ backgroundColor: b.color || getStatusMeta(activeStatuses, b.status).color }}
+                                style={{ backgroundColor: getStatusMeta(activeStatuses, b.status).color }}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   openEdit(b);
@@ -1941,6 +2106,7 @@ export const App: React.FC = () => {
         open={modalOpen}
         posts={activePosts}
         statuses={activeStatuses}
+        onConfigureStatuses={() => openStatusSettings('booking')}
         mode={modalMode}
         initial={modalInitial}
         onClose={() => setModalOpen(false)}
@@ -1966,12 +2132,16 @@ export const App: React.FC = () => {
         onSave={handleSaveWorkOrder}
         onDelete={handleDeleteWorkOrder}
         onQuickCreateClient={handleAddClient}
+        onConfigureStatuses={() => openStatusSettings('orders')}
       />
 
       {/* Orders & CRM Settings Modal */}
       <OrderSettingsModal
         open={settingsModalOpen}
         initialSection={settingsSection}
+        initialStatusFocus={settingsStatusFocus}
+        statusUsage={{ bookings: crm.bookings, workOrders: crm.workOrders }}
+        onDeleteOrderStatus={handleDeleteOrderStatus}
         settings={crm.settings}
         clients={crm.clients}
         onClose={() => setSettingsModalOpen(false)}

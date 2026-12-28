@@ -5742,3 +5742,182 @@ body,
 @media (max-width: 1480px) {
   .topbar-nav { display: none !important; }
 }
+
+
+/* Category tree actions */
+.folder-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 8px;
+  position: relative;
+}
+.folder-tree-row:hover,
+.folder-tree-row.menu-open {
+  background: #f8fafc;
+}
+.folder-tree-row.active {
+  background: #eff6ff;
+}
+.folder-tree-select {
+  flex: 1;
+  min-width: 0;
+}
+.folder-tree-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-tree-more {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  margin-right: 2px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+.folder-tree-row:hover .folder-tree-more,
+.folder-tree-row:focus-within .folder-tree-more,
+.folder-tree-row.menu-open .folder-tree-more,
+.folder-tree-more:focus-visible {
+  opacity: 1;
+}
+.folder-tree-more:hover,
+.folder-tree-more:focus-visible {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+.folder-tree-add {
+  margin-top: 6px;
+  min-height: 40px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.folder-tree-add:hover {
+  background: #eff6ff;
+}
+.category-context-menu {
+  position: fixed;
+  z-index: 80;
+  width: 240px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.category-context-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  padding: 6px 10px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.category-context-menu button {
+  min-height: 44px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  padding: 0 12px;
+  font-size: 14px;
+  color: #0f172a;
+  cursor: pointer;
+}
+.category-context-menu button:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+.category-context-menu button.danger {
+  color: #b91c1c;
+}
+.category-context-menu button:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+.category-context-note {
+  font-size: 12px;
+  color: #64748b;
+  padding: 4px 12px 8px;
+}
+.category-delete-copy p {
+  margin: 0 0 8px;
+  line-height: 1.45;
+  color: #334155;
+}
+.form-error-text {
+  margin: 8px 0 0;
+  color: #b91c1c;
+  font-size: 13px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+@media (hover: none), (max-width: 767px) {
+  .folder-tree-more {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+  }
+  .folder-tree-select {
+    min-height: 44px;
+  }
+  .folder-tree-panel {
+    max-height: none;
+  }
+}
+
+.folder-tree-row {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+/* Status catalog editor */
+.status-catalog { display: flex; flex-direction: column; gap: 12px; margin: 8px 0 18px; }
+.status-catalog-head h3 { margin: 0 0 4px; font-size: 16px; }
+.status-catalog-head p { margin: 0; color: #64748b; font-size: 13px; line-height: 1.45; }
+.status-catalog-row { gap: 8px; align-items: center; }
+.status-catalog-name { min-width: 0; overflow-wrap: anywhere; }
+.status-catalog-count { color: #64748b; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.status-catalog-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.status-catalog-actions .icon-action-btn { min-width: 36px; min-height: 36px; }
+.status-catalog-edit { flex-wrap: wrap; width: 100%; }
+.status-delete-backdrop { z-index: 90; }
+.booking-status-select-row { display: flex; align-items: center; gap: 8px; }
+.booking-status-select { flex: 1; min-height: 42px; width: 100%; }
+@media (max-width: 767px) {
+  .status-catalog-row { align-items: flex-start; flex-wrap: wrap; }
+  .status-catalog-actions .icon-action-btn { min-width: 44px; min-height: 44px; }
+  .status-catalog-add { flex-wrap: wrap; }
+  .status-catalog-add input[type="text"] { min-width: 0; flex: 1 1 160px; }
+  .booking-status-select { min-height: 44px; }
+}
+
+.status-catalog-actions .icon-action-btn {
+  font-size: 18px;
+  color: #1e293b;
+  border-color: #e2e8f0;
+  background: #fff;
+}
+.status-catalog-actions .icon-action-btn:disabled {
+  color: #94a3b8;
+}

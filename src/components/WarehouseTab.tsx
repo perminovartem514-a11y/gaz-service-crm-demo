@@ -15,6 +15,13 @@ import {
 import { calcAdjustmentLine, getStockStatus } from '../logic/inventory';
 import { calcRequiredOrders } from '../logic/reports';
 import { WarehouseItemModal } from './WarehouseItemModal';
+import { CategoryTree } from './CategoryTree';
+import {
+  categoryMatchesSelection,
+  collectCategoryPaths,
+  countItemsInCategory,
+  previewDeleteCategory,
+} from '../logic/categories';
 import { DEMO_UPD_XML, UpdParsedLine, parseUpdXml } from '../logic/inventory';
 
 type WhSubTab =
@@ -37,7 +44,9 @@ interface WarehouseTabProps {
   stockLots?: StockLot[];
   settings?: CrmSettings;
   categories: string[];
-  onAddCategory: (name: string) => void;
+  onAddCategory: (name: string, parentPath?: string | null) => string | null;
+  onRenameCategory: (path: string, newName: string) => string | null;
+  onDeleteCategory: (path: string) => string | null;
   onSaveItem: (item: WarehouseItem, isNew: boolean) => void;
   onDeleteItem: (itemId: string) => void;
   onRestoreItem: (itemId: string) => void;
@@ -148,6 +157,8 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   settings,
   categories,
   onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
   onSaveItem,
   onDeleteItem,
   onRestoreItem,
@@ -263,11 +274,10 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
     return Array.from(set);
   }, [activeItems]);
 
-  const allCategories = useMemo(() => {
-    const set = new Set<string>(categories);
-    for (const w of activeItems) if (w.category) set.add(w.category);
-    return Array.from(set).sort();
-  }, [categories, activeItems]);
+  const allCategories = useMemo(
+    () => collectCategoryPaths(categories, activeItems.map((w) => w.category).filter(Boolean)),
+    [categories, activeItems]
+  );
 
   const demandMap = useMemo(() => {
     const rows = calcRequiredOrders(activeItems, workOrders, true);
@@ -279,7 +289,7 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return activeItems.filter((item) => {
-      if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
+      if (!categoryMatchesSelection(item.category, selectedCategory)) return false;
       if (warehouseFilter !== 'all' && item.warehouse !== warehouseFilter) return false;
       if (
         q &&
@@ -461,31 +471,40 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
       {/* TAB 1: ТОВАРЫ */}
       {subTab === 'goods' && (
         <div className="folder-split-layout">
-          <aside className="folder-tree-panel">
-            <div className="folder-tree-title">Категории</div>
-            <button
-              type="button"
-              className={'folder-tree-item ' + (selectedCategory === 'all' ? 'active' : '')}
-              onClick={() => setSelectedCategory('all')}
-            >
-              <span>📁 Все товары</span>
-              <span className="folder-count">{activeItems.length}</span>
-            </button>
-            {allCategories.map((cat) => {
-              const cnt = activeItems.filter((w) => w.category === cat).length;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  className={'folder-tree-item ' + (selectedCategory === cat ? 'active' : '')}
-                  onClick={() => setSelectedCategory(cat)}
-                >
-                  <span>📂 {cat}</span>
-                  <span className="folder-count">{cnt}</span>
-                </button>
-              );
-            })}
-          </aside>
+          <CategoryTree
+            title="Категории"
+            allLabel="Все товары"
+            categories={allCategories}
+            selected={selectedCategory}
+            totalCount={activeItems.length}
+            countFor={(path) => countItemsInCategory(activeItems.map((w) => w.category), path)}
+            itemNoun={['позиция', 'позиции', 'позиций']}
+            onSelect={setSelectedCategory}
+            onAdd={(name, parentPath) => onAddCategory(name, parentPath)}
+            onRename={(path, newName) => {
+              const err = onRenameCategory(path, newName);
+              if (!err && (selectedCategory === path || selectedCategory.startsWith(path + ' / '))) {
+                const parent = path.includes(' / ') ? path.slice(0, path.lastIndexOf(' / ')) : null;
+                const next = parent ? parent + ' / ' + newName.trim() : newName.trim();
+                setSelectedCategory(selectedCategory === path ? next : next + selectedCategory.slice(path.length));
+              }
+              return err;
+            }}
+            onDelete={(path) => {
+              const err = onDeleteCategory(path);
+              if (!err && (selectedCategory === path || selectedCategory.startsWith(path + ' / '))) {
+                setSelectedCategory('all');
+              }
+              return err;
+            }}
+            describeDelete={(path) =>
+              previewDeleteCategory(
+                allCategories,
+                activeItems.map((w) => w.category),
+                path
+              )
+            }
+          />
 
           <div className="folder-main-panel">
             <div className="filter-bar">
@@ -1037,7 +1056,8 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                   className="btn-primary"
                   disabled={!newCatName.trim()}
                   onClick={() => {
-                    onAddCategory(newCatName.trim());
+                    const err = onAddCategory(newCatName.trim(), null);
+                    if (err) return;
                     setNewCatName('');
                     setCatModalOpen(false);
                   }}

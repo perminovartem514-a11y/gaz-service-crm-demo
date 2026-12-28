@@ -2,6 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { CrmSettings, ServiceItem, StaffMember, WarehouseItem, formatMoney, makeId } from '../types';
 import { escapeCsvCell } from '../logic/reports';
 import { ServiceItemModal } from './ServiceItemModal';
+import { CategoryTree } from './CategoryTree';
+import {
+  categoryMatchesSelection,
+  collectCategoryPaths,
+  countItemsInCategory,
+  previewDeleteCategory,
+} from '../logic/categories';
 
 type ServicesSubTab = 'services' | 'norms';
 
@@ -12,7 +19,9 @@ interface ServicesTabProps {
   settings?: CrmSettings;
   categories: string[];
   complexities: string[];
-  onAddCategory: (name: string) => void;
+  onAddCategory: (name: string, parentPath?: string | null) => string | null;
+  onRenameCategory: (path: string, newName: string) => string | null;
+  onDeleteCategory: (path: string) => string | null;
   onSaveService: (service: ServiceItem, isNew: boolean) => void;
   onDeleteService: (serviceId: string) => void;
   onMergeServices: (sourceId: string, targetId: string) => void;
@@ -60,6 +69,8 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
   categories,
   complexities,
   onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
   onSaveService,
   onDeleteService,
   onMergeServices,
@@ -90,16 +101,15 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
   const [nhFuel, setNhFuel] = useState('all');
   const [nhSearch, setNhSearch] = useState('');
 
-  const allCategories = useMemo(() => {
-    const set = new Set<string>(categories);
-    for (const s of services) if (s.category) set.add(s.category);
-    return Array.from(set).sort();
-  }, [categories, services]);
+  const allCategories = useMemo(
+    () => collectCategoryPaths(categories, services.map((svc) => svc.category).filter(Boolean)),
+    [categories, services]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return services.filter((s) => {
-      if (selectedCategory !== 'all' && s.category !== selectedCategory) return false;
+      if (!categoryMatchesSelection(s.category, selectedCategory)) return false;
       if (complexityFilter !== 'all' && (s.complexity ?? 'Базовая') !== complexityFilter) return false;
       if (q && !(s.name + ' ' + s.category + ' ' + (s.code ?? '')).toLowerCase().includes(q)) return false;
       return true;
@@ -225,30 +235,40 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
 
       {subTab === 'services' && (
         <div className="folder-split-layout">
-          <aside className="folder-tree-panel">
-            <div className="folder-tree-title">Категории услуг</div>
-            <button
-              type="button"
-              className={'folder-tree-item ' + (selectedCategory === 'all' ? 'active' : '')}
-              onClick={() => setSelectedCategory('all')}
-            >
-              <span>📁 Все услуги</span>
-              <span className="folder-count">{services.length}</span>
-            </button>
-            {allCategories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                className={'folder-tree-item ' + (selectedCategory === cat ? 'active' : '')}
-                onClick={() => setSelectedCategory(cat)}
-              >
-                <span>📂 {cat}</span>
-                <span className="folder-count">
-                  {services.filter((s) => s.category === cat).length}
-                </span>
-              </button>
-            ))}
-          </aside>
+          <CategoryTree
+            title="Категории услуг"
+            allLabel="Все услуги"
+            categories={allCategories}
+            selected={selectedCategory}
+            totalCount={services.length}
+            countFor={(path) => countItemsInCategory(services.map((s) => s.category), path)}
+            itemNoun={['услуга', 'услуги', 'услуг']}
+            onSelect={setSelectedCategory}
+            onAdd={(name, parentPath) => onAddCategory(name, parentPath)}
+            onRename={(path, newName) => {
+              const err = onRenameCategory(path, newName);
+              if (!err && (selectedCategory === path || selectedCategory.startsWith(path + ' / '))) {
+                const parent = path.includes(' / ') ? path.slice(0, path.lastIndexOf(' / ')) : null;
+                const next = parent ? parent + ' / ' + newName.trim() : newName.trim();
+                setSelectedCategory(selectedCategory === path ? next : next + selectedCategory.slice(path.length));
+              }
+              return err;
+            }}
+            onDelete={(path) => {
+              const err = onDeleteCategory(path);
+              if (!err && (selectedCategory === path || selectedCategory.startsWith(path + ' / '))) {
+                setSelectedCategory('all');
+              }
+              return err;
+            }}
+            describeDelete={(path) =>
+              previewDeleteCategory(
+                allCategories,
+                services.map((s) => s.category),
+                path
+              )
+            }
+          />
 
           <div className="folder-main-panel">
             <div className="filter-bar">
@@ -478,7 +498,8 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
                   className="btn-primary"
                   disabled={!newCatName.trim()}
                   onClick={() => {
-                    onAddCategory(newCatName.trim());
+                    const err = onAddCategory(newCatName.trim(), null);
+                    if (err) return;
                     setNewCatName('');
                     setCatModalOpen(false);
                   }}

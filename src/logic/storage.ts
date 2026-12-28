@@ -13,6 +13,12 @@ import {
 import { collectTasksFromOrders, mirrorTasksIntoOrders } from './tasks';
 import { inferCounterpartyKind } from './sales';
 import { buildInitialStockLots } from './inventory';
+import {
+  DEFAULT_CUSTOMER_ORDER_STATUSES,
+  DEFAULT_SALE_STATUSES,
+  DEFAULT_TASK_STATUSES,
+  normalizeCatalog,
+} from './statusCatalog';
 
 export const CRM_STORAGE_KEY = 'gaz_service_crm_demo_v5';
 /** Previous schema keys (v4 / v3). Read once for migration, never deleted. */
@@ -260,6 +266,9 @@ export function validateImportedState(raw: unknown): ImportValidationResult {
         ...defaults.calendarSettings!,
         ...(rawSettings.calendarSettings ?? {}),
       },
+      saleStatuses: normalizeCatalog(rawSettings.saleStatuses, DEFAULT_SALE_STATUSES),
+      customerOrderStatuses: normalizeCatalog(rawSettings.customerOrderStatuses, DEFAULT_CUSTOMER_ORDER_STATUSES),
+      taskStatuses: normalizeCatalog(rawSettings.taskStatuses, DEFAULT_TASK_STATUSES),
       autoRecommendationRules:
         Array.isArray(rawSettings.autoRecommendationRules) && rawSettings.autoRecommendationRules.length > 0
           ? rawSettings.autoRecommendationRules

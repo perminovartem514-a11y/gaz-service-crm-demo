@@ -17,6 +17,13 @@ import {
 } from '../types';
 import { calcWorkOrderTotals } from '../logic/math';
 import { calcReconciliation } from '../logic/reports';
+import { CategoryTree } from './CategoryTree';
+import {
+  categoryMatchesSelection,
+  collectCategoryPaths,
+  countItemsInCategory,
+  previewDeleteCategory,
+} from '../logic/categories';
 import { calcSaleTotals, inferCounterpartyKind } from '../logic/sales';
 import { escapeCsvCell } from '../logic/reports';
 
@@ -29,7 +36,9 @@ interface ContractorsTabProps {
   discountCards: DiscountCardItem[];
   settings?: CrmSettings;
   categories: string[];
-  onAddCategory: (name: string) => void;
+  onAddCategory: (name: string, parentPath?: string | null) => string | null;
+  onRenameCategory: (path: string, newName: string) => string | null;
+  onDeleteCategory: (path: string) => string | null;
   onSaveClient: (client: ClientRecord, isNew: boolean) => void;
   onDeleteClient: (clientId: string) => void;
   onCreateWorkOrderForClient: (client: ClientRecord, vehicle: VehicleRecord) => void;
@@ -52,6 +61,8 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
   settings,
   categories,
   onAddCategory,
+  onRenameCategory,
+  onDeleteCategory,
   onSaveClient,
   onDeleteClient,
   onCreateWorkOrderForClient,
@@ -87,16 +98,19 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
   const [newAppealType, setNewAppealType] = useState<ClientAppeal['type']>('Звонок');
   const [extraPhoneInput, setExtraPhoneInput] = useState('');
 
-  const allCategories = useMemo(() => {
-    const set = new Set<string>(['Клиенты', 'Корпоративные клиенты', 'Поставщики', ...categories]);
-    for (const c of clients) if (c.category) set.add(c.category);
-    return Array.from(set);
-  }, [categories, clients]);
+  const allCategories = useMemo(
+    () =>
+      collectCategoryPaths(
+        ['Клиенты', 'Корпоративные клиенты', 'Поставщики', ...categories],
+        clients.map((cl) => cl.category || 'Клиенты')
+      ),
+    [categories, clients]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return clients.filter((c) => {
-      if (selectedCategory !== 'all' && (c.category || 'Клиенты') !== selectedCategory) return false;
+      if (!categoryMatchesSelection(c.category || 'Клиенты', selectedCategory, 'Клиенты')) return false;
       const k = inferCounterpartyKind(c);
       if (kindFilter !== 'all' && k !== kindFilter) return false;
       if (q) {
@@ -254,30 +268,46 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
       </div>
 
       <div className="folder-split-layout">
-        <aside className="folder-tree-panel">
-          <div className="folder-tree-title">Категории</div>
-          <button
-            type="button"
-            className={'folder-tree-item ' + (selectedCategory === 'all' ? 'active' : '')}
-            onClick={() => setSelectedCategory('all')}
-          >
-            <span>📁 Все</span>
-            <span className="folder-count">{clients.length}</span>
-          </button>
-          {allCategories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              className={'folder-tree-item ' + (selectedCategory === cat ? 'active' : '')}
-              onClick={() => setSelectedCategory(cat)}
-            >
-              <span>📂 {cat}</span>
-              <span className="folder-count">
-                {clients.filter((c) => (c.category || 'Клиенты') === cat).length}
-              </span>
-            </button>
-          ))}
-        </aside>
+        <CategoryTree
+          title="Категории"
+          allLabel="Все"
+          categories={allCategories}
+          selected={selectedCategory}
+          totalCount={clients.length}
+          countFor={(path) =>
+            countItemsInCategory(
+              clients.map((c) => c.category || 'Клиенты'),
+              path,
+              'Клиенты'
+            )
+          }
+          itemNoun={['контрагент', 'контрагента', 'контрагентов']}
+          onSelect={setSelectedCategory}
+          onAdd={(name, parentPath) => onAddCategory(name, parentPath)}
+          onRename={(path, newName) => {
+            const err = onRenameCategory(path, newName);
+            if (!err && (selectedCategory === path || selectedCategory.startsWith(path + ' / '))) {
+              const parent = path.includes(' / ') ? path.slice(0, path.lastIndexOf(' / ')) : null;
+              const next = parent ? parent + ' / ' + newName.trim() : newName.trim();
+              setSelectedCategory(selectedCategory === path ? next : next + selectedCategory.slice(path.length));
+            }
+            return err;
+          }}
+          onDelete={(path) => {
+            const err = onDeleteCategory(path);
+            if (!err && (selectedCategory === path || selectedCategory.startsWith(path + ' / '))) {
+              setSelectedCategory('all');
+            }
+            return err;
+          }}
+          describeDelete={(path) =>
+            previewDeleteCategory(
+              allCategories,
+              clients.map((c) => c.category || 'Клиенты'),
+              path
+            )
+          }
+        />
 
         <div className="folder-main-panel">
           <div className="filter-bar">
@@ -1196,7 +1226,8 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                   className="btn-primary"
                   disabled={!newCatName.trim()}
                   onClick={() => {
-                    onAddCategory(newCatName.trim());
+                    const err = onAddCategory(newCatName.trim(), null);
+                    if (err) return;
                     setNewCatName('');
                     setCatModalOpen(false);
                   }}
