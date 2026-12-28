@@ -227,6 +227,13 @@ export const PrintPreviewModal: React.FC<PrintPreviewModalProps> = ({
             </>
           )}
 
+          {!isConsent && settings.warrantyText && (
+            <div className="print-note-box" style={{ whiteSpace: 'pre-line', marginTop: 12 }}>
+              <strong>Условия гарантии:</strong>
+              <div>{settings.warrantyText}</div>
+            </div>
+          )}
+
           <div className="print-signatures">
             <div>
               <div className="print-sign-line"></div>

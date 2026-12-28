@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ServiceItem, WarehouseItem, formatMoney, makeId } from '../types';
+import { CrmSettings, ServiceItem, StaffMember, WarehouseItem, formatMoney, makeId } from '../types';
 import { escapeCsvCell } from '../logic/reports';
 import { ServiceItemModal } from './ServiceItemModal';
 
@@ -8,6 +8,8 @@ type ServicesSubTab = 'services' | 'norms';
 interface ServicesTabProps {
   services: ServiceItem[];
   warehouse: WarehouseItem[];
+  staff?: StaffMember[];
+  settings?: CrmSettings;
   categories: string[];
   complexities: string[];
   onAddCategory: (name: string) => void;
@@ -53,6 +55,8 @@ const SRV_COLS = [
 export const ServicesTab: React.FC<ServicesTabProps> = ({
   services,
   warehouse,
+  staff = [],
+  settings,
   categories,
   complexities,
   onAddCategory,
@@ -494,6 +498,8 @@ export const ServicesTab: React.FC<ServicesTabProps> = ({
           isNew={isNew}
           allServices={services}
           warehouse={warehouse}
+          staff={staff}
+          settings={settings}
           onClose={() => setEditing(null)}
           onSave={(saved) => {
             onSaveService(saved, isNew);

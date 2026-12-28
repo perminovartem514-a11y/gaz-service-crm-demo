@@ -2,6 +2,7 @@ import {
   StatusId,
   StockAdjustment,
   StockAdjustmentLine,
+  StockLot,
   StockReceipt,
   StockTransfer,
   StockTransferLine,
@@ -376,4 +377,388 @@ export function applyStockTransfer(
     transfers: [transfer, ...transfers],
     transfer,
   };
+}
+
+
+/* ============================================================================
+ * Splus FIFO Stock Lots Engine + Negative Stock Guard + УПД XML Import
+ * ========================================================================== */
+
+/**
+ * Построить начальные FIFO-партии на основе истории поступлений и текущих остатков склада.
+ */
+export function buildInitialStockLots(
+  warehouse: WarehouseItem[],
+  receipts: StockReceipt[]
+): StockLot[] {
+  const lots: StockLot[] = [];
+  const receiptsByItem = new Map<string, StockReceipt[]>();
+
+  for (const r of receipts) {
+    if (!receiptsByItem.has(r.itemId)) receiptsByItem.set(r.itemId, []);
+    receiptsByItem.get(r.itemId)!.push(r);
+  }
+
+  for (const item of warehouse) {
+    const itemReceipts = (receiptsByItem.get(item.id) ?? [])
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    let remainingToCover = roundQty(clampNonNegative(item.stockQty));
+    // Allocate current stock backwards from newest receipts, or create opening lot
+    const allocated: StockLot[] = [];
+    for (let i = itemReceipts.length - 1; i >= 0; i--) {
+      const r = itemReceipts[i];
+      const lotQty = roundQty(clampNonNegative(r.qty));
+      const rem = roundQty(Math.min(lotQty, remainingToCover));
+      remainingToCover = roundQty(Math.max(0, remainingToCover - rem));
+      allocated.unshift({
+        id: `lot-${r.id}`,
+        itemId: item.id,
+        receiptId: r.id,
+        receiptNumber: r.number || r.invoiceNumber || r.id,
+        date: r.date,
+        warehouse: r.warehouse || item.warehouse || 'Основной склад',
+        initialQty: lotQty,
+        remainingQty: rem,
+        purchasePrice: roundMoney(clampNonNegative(r.purchasePrice)),
+        supplier: r.supplier || 'Поставщик',
+        withVat: r.withVat,
+      });
+    }
+
+    if (remainingToCover > 0) {
+      allocated.unshift({
+        id: `lot-open-${item.id}`,
+        itemId: item.id,
+        receiptNumber: 'Начальный остаток',
+        date: '2026-12-01',
+        warehouse: item.warehouse || 'Основной склад',
+        initialQty: remainingToCover,
+        remainingQty: remainingToCover,
+        purchasePrice: roundMoney(clampNonNegative(item.purchasePrice)),
+        supplier: 'Ввод остатков',
+      });
+    }
+
+    lots.push(...allocated);
+  }
+
+  return lots;
+}
+
+/**
+ * Добавить новую FIFO-партию при поступлении или оприходовании заказа поставщику.
+ */
+export function addReceiptLot(lots: StockLot[], receipt: StockReceipt, defaultWarehouse = 'Основной склад'): StockLot[] {
+  const newLot: StockLot = {
+    id: makeId('lot'),
+    itemId: receipt.itemId,
+    receiptId: receipt.id,
+    receiptNumber: receipt.number || receipt.invoiceNumber || receipt.id,
+    date: receipt.date,
+    warehouse: receipt.warehouse || defaultWarehouse,
+    initialQty: roundQty(clampNonNegative(receipt.qty)),
+    remainingQty: roundQty(clampNonNegative(receipt.qty)),
+    purchasePrice: roundMoney(clampNonNegative(receipt.purchasePrice)),
+    supplier: receipt.supplier || 'Поставщик',
+    withVat: receipt.withVat,
+  };
+  return [...lots, newLot];
+}
+
+export interface FifoConsumeResult {
+  lots: StockLot[];
+  consumedCost: number;
+  avgUnitCost: number;
+  shortageQty: number;
+}
+
+/**
+ * Списать количество товара по методу FIFO (сначала самые ранние партии).
+ * Если остатка в партиях не хватает (например, разрешены минусовые остатки),
+ * дефицит оценивается по fallbackUnitCost.
+ */
+export function consumeFifoLots(
+  lots: StockLot[],
+  itemId: string,
+  qty: number,
+  fallbackUnitCost: number,
+  warehouseName?: string
+): FifoConsumeResult {
+  let need = roundQty(clampNonNegative(qty));
+  if (need <= 0) {
+    return { lots, consumedCost: 0, avgUnitCost: roundMoney(fallbackUnitCost), shortageQty: 0 };
+  }
+
+  // Sort candidate lot indices by date ascending (FIFO)
+  const nextLots = lots.map((l) => ({ ...l }));
+  const candidates = nextLots
+    .filter(
+      (l) =>
+        l.itemId === itemId &&
+        l.remainingQty > 0 &&
+        (!warehouseName || l.warehouse === warehouseName)
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  // If warehouse-specific lots don't cover all, also allow fallback to other warehouses for same item
+  const fallbackCandidates = warehouseName
+    ? nextLots
+        .filter((l) => l.itemId === itemId && l.remainingQty > 0 && l.warehouse !== warehouseName)
+        .sort((a, b) => a.date.localeCompare(b.date))
+    : [];
+
+  let consumedCost = 0;
+  for (const lot of [...candidates, ...fallbackCandidates]) {
+    if (need <= 0) break;
+    const take = roundQty(Math.min(lot.remainingQty, need));
+    if (take <= 0) continue;
+    lot.remainingQty = roundQty(lot.remainingQty - take);
+    consumedCost = roundMoney(consumedCost + take * lot.purchasePrice);
+    need = roundQty(need - take);
+  }
+
+  const shortageQty = need;
+  if (shortageQty > 0) {
+    consumedCost = roundMoney(consumedCost + shortageQty * clampNonNegative(fallbackUnitCost));
+  }
+
+  const avgUnitCost = qty > 0 ? roundMoney(consumedCost / qty) : roundMoney(fallbackUnitCost);
+  return { lots: nextLots, consumedCost, avgUnitCost, shortageQty };
+}
+
+/**
+ * Вернуть списанное количество обратно в FIFO-партии (при возврате/отмене/уменьшении qty).
+ */
+export function restoreFifoLots(
+  lots: StockLot[],
+  itemId: string,
+  qty: number,
+  unitCost: number,
+  warehouseName = 'Основной склад',
+  dateIso = new Date().toISOString().slice(0, 10)
+): StockLot[] {
+  let toRestore = roundQty(clampNonNegative(qty));
+  if (toRestore <= 0) return lots;
+
+  const nextLots = lots.map((l) => ({ ...l }));
+  // Restore into newest depleted lots first (LIFO reversal of FIFO)
+  const depleted = nextLots
+    .filter((l) => l.itemId === itemId && l.remainingQty < l.initialQty)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  for (const lot of depleted) {
+    if (toRestore <= 0) break;
+    const room = roundQty(lot.initialQty - lot.remainingQty);
+    const put = roundQty(Math.min(room, toRestore));
+    lot.remainingQty = roundQty(lot.remainingQty + put);
+    toRestore = roundQty(toRestore - put);
+  }
+
+  if (toRestore > 0) {
+    nextLots.push({
+      id: makeId('lot-ret'),
+      itemId,
+      receiptNumber: 'Возврат на склад',
+      date: dateIso,
+      warehouse: warehouseName,
+      initialQty: toRestore,
+      remainingQty: toRestore,
+      purchasePrice: roundMoney(clampNonNegative(unitCost)),
+      supplier: 'Возврат',
+    });
+  }
+  return nextLots;
+}
+
+/**
+ * Проверить правило «Разрешить отрицательные остатки» перед списанием.
+ */
+export function checkNegativeStock(
+  warehouse: WarehouseItem[],
+  demands: Record<string, number>,
+  allowNegativeStock: boolean
+): { ok: boolean; errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const map = new Map(warehouse.map((w) => [w.id, w]));
+
+  for (const [itemId, needDelta] of Object.entries(demands)) {
+    if (needDelta <= 0) continue;
+    const item = map.get(itemId);
+    if (!item) continue;
+    const after = roundQty(item.stockQty - needDelta);
+    if (after < 0) {
+      const msg = `Позиция «${item.name}» (${item.oem || 'без OEM'}): на складе ${item.stockQty} ${item.unit}, требуется списать ${needDelta} ${item.unit} (остаток станет ${after}).`;
+      if (allowNegativeStock) {
+        warnings.push(msg);
+      } else {
+        errors.push(`Недостаточно на складе (минусовые остатки запрещены). ${msg}`);
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+export interface UpdParsedLine {
+  name: string;
+  oem: string;
+  qty: number;
+  price: number;
+  vatPct: number;
+  total: number;
+  unit: string;
+}
+
+export interface UpdParsedDocument {
+  invoiceNumber: string;
+  invoiceDate: string; // YYYY-MM-DD
+  supplierName: string;
+  supplierInn: string;
+  withVat: boolean;
+  lines: UpdParsedLine[];
+}
+
+export const DEMO_UPD_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<Файл ИдФайл="ON_NSCHFDOPPR_DEMO_20261228" ВерсФорм="5.01">
+  <Документ КНД="1115131" Функция="СЧФДОП">
+    <СвСчФакт НомерСчФ="УПД-004812" ДатаСчФ="28.12.2026">
+      <СвПрод>
+        <ИдСв>
+          <СвЮЛУч НаимОрг="ООО «ГАЗ-Детали Северо-Запад» (демо)" ИННЮЛ="7810000123" КПП="781001001" />
+        </ИдСв>
+      </СвПрод>
+    </СвСчФакт>
+    <ТаблСчФакт>
+      <СведТов НомСтр="1" НаимТов="Масло моторное 10W-40 п/синт (канистра 4л)" ОКЕИ_Тов="796" КолТов="10" ЦенаТов="1580.00" СтТовБезНДС="15800.00" НалСт="20%" СтТовУчНал="18960.00">
+        <ДопСведТов НаимЕдИзм="шт" КодТов="GAZ-10W40-4L" />
+      </СведТов>
+      <СведТов НомСтр="2" НаимТов="Фильтр масляный Cummins ISF 2.8" ОКЕИ_Тов="796" КолТов="8" ЦенаТов="510.00" СтТовБезНДС="4080.00" НалСт="20%" СтТовУчНал="4896.00">
+        <ДопСведТов НаимЕдИзм="шт" КодТов="LF17356" />
+      </СведТов>
+      <СведТов НомСтр="3" НаимТов="Колодки тормозные передние ГАЗель NEXT (к-т)" ОКЕИ_Тов="839" КолТов="4" ЦенаТов="1850.00" СтТовБезНДС="7400.00" НалСт="20%" СтТовУчНал="8880.00">
+        <ДопСведТов НаимЕдИзм="компл" КодТов="A21R23-3501090" />
+      </СведТов>
+    </ТаблСчФакт>
+  </Документ>
+</Файл>`;
+
+function normalizeRuDateToIso(raw: string): string {
+  const m = raw.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return raw.trim();
+  return new Date().toISOString().slice(0, 10);
+}
+
+function parseVatPct(raw: string): number {
+  const m = raw.match(/(\d+)/);
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Парсер российского УПД XML (формат ФНС 5.01 / 5.03):
+ * в браузере использует DOMParser, в Node/Vitest — безопасный парсер атрибутов тегов.
+ */
+export function parseUpdXml(xmlText: string): UpdParsedDocument {
+  const text = (xmlText || '').trim();
+  if (!text || !text.includes('<')) {
+    throw new Error('Файл не является корректным XML-документом УПД.');
+  }
+
+  // Browser DOMParser path
+  if (typeof DOMParser !== 'undefined') {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(text, 'application/xml');
+    const parseErr = doc.querySelector('parsererror');
+    if (parseErr) {
+      throw new Error('Ошибка разбора XML УПД: проверьте формат файла.');
+    }
+
+    const sf = doc.getElementsByTagName('СвСчФакт')[0];
+    const invoiceNumber = sf?.getAttribute('НомерСчФ') || sf?.getAttribute('НомерДок') || 'УПД-б/н';
+    const invoiceDate = normalizeRuDateToIso(sf?.getAttribute('ДатаСчФ') || sf?.getAttribute('ДатаДок') || '');
+
+    const prod = doc.getElementsByTagName('СвПрод')[0];
+    const sellerNode =
+      prod?.getElementsByTagName('СвЮЛУч')[0] ||
+      prod?.getElementsByTagName('СвИП')[0] ||
+      doc.getElementsByTagName('СвЮЛУч')[0];
+    const supplierName =
+      sellerNode?.getAttribute('НаимОрг') ||
+      sellerNode?.getAttribute('ФИО') ||
+      'Поставщик из УПД';
+    const supplierInn = sellerNode?.getAttribute('ИННЮЛ') || sellerNode?.getAttribute('ИННФЛ') || '';
+
+    const nodes = Array.from(doc.getElementsByTagName('СведТов'));
+    const lines: UpdParsedLine[] = [];
+    let anyVat = false;
+
+    for (const node of nodes) {
+      const name = node.getAttribute('НаимТов') || 'Позиция без названия';
+      const qty = roundQty(clampNonNegative(Number(node.getAttribute('КолТов') || '0')));
+      const price = roundMoney(clampNonNegative(Number(node.getAttribute('ЦенаТов') || '0')));
+      const vatPct = parseVatPct(node.getAttribute('НалСт') || '0');
+      if (vatPct > 0) anyVat = true;
+      const totalAttr = Number(node.getAttribute('СтТовУчНал') || node.getAttribute('СтТовБезНДС') || '0');
+      const total = totalAttr > 0 ? roundMoney(totalAttr) : roundMoney(qty * price);
+      const dop = node.getElementsByTagName('ДопСведТов')[0];
+      const oem = dop?.getAttribute('КодТов') || node.getAttribute('КодТов') || '';
+      const unit = dop?.getAttribute('НаимЕдИзм') || 'шт';
+      if (qty > 0) {
+        lines.push({ name, oem, qty, price, vatPct, total, unit });
+      }
+    }
+
+    if (lines.length === 0) {
+      throw new Error('В файле УПД не найдены товарные строки (<СведТов>).');
+    }
+
+    return { invoiceNumber, invoiceDate, supplierName, supplierInn, withVat: anyVat, lines };
+  }
+
+  // Pure-JS fallback for Node/Vitest without DOMParser
+  const getAttr = (tagStr: string, attr: string): string => {
+    const re = new RegExp(attr + '="([^"]*)"');
+    const m = tagStr.match(re);
+    return m ? m[1] : '';
+  };
+
+  const sfMatch = text.match(/<СвСчФакт[^>]*>/);
+  const invoiceNumber = sfMatch ? getAttr(sfMatch[0], 'НомерСчФ') || 'УПД-б/н' : 'УПД-б/н';
+  const invoiceDate = sfMatch ? normalizeRuDateToIso(getAttr(sfMatch[0], 'ДатаСчФ')) : new Date().toISOString().slice(0, 10);
+
+  const prodBlock = text.match(/<СвПрод[\s\S]*?<\/СвПрод>/)?.[0] ?? text;
+  const sellerTag = prodBlock.match(/<СвЮЛУч[^>]*>/)?.[0] ?? '';
+  const supplierName = getAttr(sellerTag, 'НаимОрг') || 'Поставщик из УПД';
+  const supplierInn = getAttr(sellerTag, 'ИННЮЛ') || '';
+
+  const lines: UpdParsedLine[] = [];
+  let anyVat = false;
+  const itemRe = /<СведТов([^>]*)>([\s\S]*?)<\/СведТов>|<СведТов([^>]*)\/>/g;
+  let m: RegExpExecArray | null;
+  while ((m = itemRe.exec(text)) !== null) {
+    const attrs = m[1] || m[3] || '';
+    const inner = m[2] || '';
+    const name = getAttr(attrs, 'НаимТов') || 'Позиция без названия';
+    const qty = roundQty(clampNonNegative(Number(getAttr(attrs, 'КолТов') || '0')));
+    const price = roundMoney(clampNonNegative(Number(getAttr(attrs, 'ЦенаТов') || '0')));
+    const vatPct = parseVatPct(getAttr(attrs, 'НалСт') || '0');
+    if (vatPct > 0) anyVat = true;
+    const totalAttr = Number(getAttr(attrs, 'СтТовУчНал') || getAttr(attrs, 'СтТовБезНДС') || '0');
+    const total = totalAttr > 0 ? roundMoney(totalAttr) : roundMoney(qty * price);
+    const dopTag = inner.match(/<ДопСведТов[^>]*>/)?.[0] ?? '';
+    const oem = getAttr(dopTag, 'КодТов') || getAttr(attrs, 'КодТов') || '';
+    const unit = getAttr(dopTag, 'НаимЕдИзм') || 'шт';
+    if (qty > 0) {
+      lines.push({ name, oem, qty, price, vatPct, total, unit });
+    }
+  }
+
+  if (lines.length === 0) {
+    throw new Error('В файле УПД не найдены товарные строки (<СведТов>).');
+  }
+
+  return { invoiceNumber, invoiceDate, supplierName, supplierInn, withVat: anyVat, lines };
 }

@@ -21,6 +21,7 @@ import {
   addDays,
   formatDateISO,
 } from './types';
+import { buildInitialStockLots } from './logic/inventory';
 
 export function buildDemoStaff(): StaffMember[] {
   return [
@@ -31,6 +32,13 @@ export function buildDemoStaff(): StaffMember[] {
       postId: 1,
       phone: '+7 (900) 001-01-01',
       defaultSalaryPercent: 40,
+      baseSalary: 35000,
+      baseSalaryPayoutDay: 10,
+      timesheetDayRate: 2500,
+      extraPercents: {
+        responsibleRevenuePct: 3,
+        responsibleGrossProfitPct: 5,
+      },
     },
     {
       id: 'st-2',
@@ -2474,7 +2482,8 @@ export function buildDemoState(): CrmState {
   }));
 
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
+    stockLots: buildInitialStockLots(warehouse, receipts),
     bookings,
     workOrders: syncedOrders,
     warehouse,

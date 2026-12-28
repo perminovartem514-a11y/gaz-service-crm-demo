@@ -3,7 +3,10 @@ import {
   ClientAppeal,
   ClientContract,
   ClientRecord,
+  ContractKind,
   CounterpartyKind,
+  CrmSettings,
+  buildDefaultSettings,
   DiscountCardItem,
   Sale,
   VehicleRecord,
@@ -13,6 +16,7 @@ import {
   makeId,
 } from '../types';
 import { calcWorkOrderTotals } from '../logic/math';
+import { calcReconciliation } from '../logic/reports';
 import { calcSaleTotals, inferCounterpartyKind } from '../logic/sales';
 import { escapeCsvCell } from '../logic/reports';
 
@@ -23,6 +27,7 @@ interface ContractorsTabProps {
   workOrders: WorkOrder[];
   sales: Sale[];
   discountCards: DiscountCardItem[];
+  settings?: CrmSettings;
   categories: string[];
   onAddCategory: (name: string) => void;
   onSaveClient: (client: ClientRecord, isNew: boolean) => void;
@@ -44,6 +49,7 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
   workOrders,
   sales,
   discountCards,
+  settings,
   categories,
   onAddCategory,
   onSaveClient,
@@ -737,86 +743,148 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
               )}
 
               {/* TAB 2: ДОГОВОРЫ */}
-              {cardTab === 'contracts' && (
-                <div>
-                  <div className="inline-add-row">
-                    <input
-                      type="text"
-                      placeholder="Наименование договора"
-                      value={newContractName}
-                      onChange={(e) => setNewContractName(e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      placeholder="№ договора"
-                      value={newContractNum}
-                      onChange={(e) => setNewContractNum(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn-outline"
-                      onClick={() => {
-                        if (!newContractName.trim()) return;
-                        const next: ClientContract = {
-                          id: makeId('cnt'),
-                          name: newContractName.trim(),
-                          number: newContractNum.trim(),
-                          date: new Date().toISOString().slice(0, 10),
-                        };
-                        setEditing({
-                          ...editing,
-                          data: {
-                            ...editing.data,
-                            contracts: [...(editing.data.contracts ?? []), next],
-                          },
-                        });
-                        setNewContractName('');
-                        setNewContractNum('');
-                      }}
-                    >
-                      + Добавить договор
-                    </button>
+              {cardTab === 'contracts' && (() => {
+                const priceTypes = (settings ?? buildDefaultSettings()).priceTypes ?? [];
+                const defaultSalePt = priceTypes.find((p) => p.isDefault)?.id ?? 'pt-retail';
+                const contractKinds: ContractKind[] = ['Продажа', 'Поставка', 'Комиссия', 'Кредит', 'Подотчет', 'Зарплата', 'Прочее'];
+                const updateContract = (ctId: string, patch: Partial<ClientContract>) => {
+                  setEditing({
+                    ...editing,
+                    data: {
+                      ...editing.data,
+                      contracts: (editing.data.contracts ?? []).map((c) =>
+                        c.id === ctId ? { ...c, ...patch } : patch.isDefault ? { ...c, isDefault: false } : c
+                      ),
+                    },
+                  });
+                };
+                return (
+                  <div>
+                    <div className="inline-add-row">
+                      <input
+                        type="text"
+                        placeholder="Наименование договора"
+                        value={newContractName}
+                        onChange={(e) => setNewContractName(e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        placeholder="№ договора"
+                        value={newContractNum}
+                        onChange={(e) => setNewContractNum(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        onClick={() => {
+                          if (!newContractName.trim()) return;
+                          const isFirst = (editing.data.contracts ?? []).length === 0;
+                          const next: ClientContract = {
+                            id: makeId('cnt'),
+                            name: newContractName.trim(),
+                            number: newContractNum.trim(),
+                            date: new Date().toISOString().slice(0, 10),
+                            contractType: 'Продажа',
+                            purchasePriceTypeId: 'pt-purchase',
+                            salePriceTypeId: defaultSalePt,
+                            isDefault: isFirst,
+                          };
+                          setEditing({
+                            ...editing,
+                            data: {
+                              ...editing.data,
+                              contracts: [...(editing.data.contracts ?? []), next],
+                            },
+                          });
+                          setNewContractName('');
+                          setNewContractNum('');
+                        }}
+                      >
+                        + Добавить договор
+                      </button>
+                    </div>
+                    <div style={{ overflowX: 'auto' }}>
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>По умолч.</th>
+                            <th>Наименование / №</th>
+                            <th>Тип договора</th>
+                            <th>Цена закупки</th>
+                            <th>Цена продажи</th>
+                            <th />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(editing.data.contracts ?? []).map((ct) => (
+                            <tr key={ct.id}>
+                              <td style={{ textAlign: 'center' }}>
+                                <input
+                                  type="radio"
+                                  name="default-contract"
+                                  checked={Boolean(ct.isDefault)}
+                                  onChange={() => updateContract(ct.id, { isDefault: true })}
+                                />
+                              </td>
+                              <td>
+                                <div className="font-medium">{ct.name}</div>
+                                <div className="td-muted mono" style={{ fontSize: 11 }}>{ct.number || 'б/н'} · {ct.date || '—'}</div>
+                              </td>
+                              <td>
+                                <select
+                                  value={ct.contractType ?? 'Продажа'}
+                                  onChange={(e) => updateContract(ct.id, { contractType: e.target.value as ContractKind })}
+                                >
+                                  {contractKinds.map((k) => (
+                                    <option key={k} value={k}>{k}</option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td>
+                                <select
+                                  value={ct.purchasePriceTypeId ?? 'pt-purchase'}
+                                  onChange={(e) => updateContract(ct.id, { purchasePriceTypeId: e.target.value })}
+                                >
+                                  {priceTypes.map((pt) => (
+                                    <option key={pt.id} value={pt.id}>{pt.name}</option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td>
+                                <select
+                                  value={ct.salePriceTypeId ?? defaultSalePt}
+                                  onChange={(e) => updateContract(ct.id, { salePriceTypeId: e.target.value })}
+                                >
+                                  {priceTypes.map((pt) => (
+                                    <option key={pt.id} value={pt.id}>{pt.name}</option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="num">
+                                <button
+                                  type="button"
+                                  className="icon-btn-sm danger"
+                                  onClick={() =>
+                                    setEditing({
+                                      ...editing,
+                                      data: {
+                                        ...editing.data,
+                                        contracts: (editing.data.contracts ?? []).filter((x) => x.id !== ct.id),
+                                      },
+                                    })
+                                  }
+                                >
+                                  ✕
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Наименование</th>
-                        <th>Номер</th>
-                        <th>Дата</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(editing.data.contracts ?? []).map((ct) => (
-                        <tr key={ct.id}>
-                          <td className="font-medium">{ct.name}</td>
-                          <td className="mono">{ct.number || '—'}</td>
-                          <td className="mono">{ct.date || '—'}</td>
-                          <td className="num">
-                            <button
-                              type="button"
-                              className="icon-btn-sm danger"
-                              onClick={() =>
-                                setEditing({
-                                  ...editing,
-                                  data: {
-                                    ...editing.data,
-                                    contracts: (editing.data.contracts ?? []).filter(
-                                      (x) => x.id !== ct.id
-                                    ),
-                                  },
-                                })
-                              }
-                            >
-                              ✕
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                );
+              })()}
 
               {/* TAB 3: АВТОМОБИЛИ */}
               {cardTab === 'vehicles' && (
@@ -1020,40 +1088,57 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                       Экспорт и печать
                     </button>
                   </div>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Дата</th>
-                        <th>Документ</th>
-                        <th>Тип</th>
-                        <th className="num">Сумма по документу</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {reconcileRows.map((r, idx) => (
-                        <tr key={idx}>
-                          <td className="mono">{formatRuDateTime(r.date)}</td>
-                          <td className="font-medium">{r.doc}</td>
-                          <td>{r.kind}</td>
-                          <td className="num mono font-medium">{formatMoney(r.amount)}</td>
-                        </tr>
-                      ))}
-                      {reconcileRows.length === 0 && (
-                        <tr>
-                          <td colSpan={4} className="empty-table-cell">
-                            Документов за выбранный период нет
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                  <div className="table-footer-bar">
-                    <span>Документов: {reconcileRows.length}</span>
-                    <strong className="mono">
-                      Итого начислено:{' '}
-                      {formatMoney(reconcileRows.reduce((s, r) => s + r.amount, 0))}
-                    </strong>
-                  </div>
+                  {(() => {
+                    const recSummary = calcReconciliation(
+                      reconcileRows.map((r) => ({
+                        date: r.date.slice(0, 10),
+                        doc: `${r.doc} (${r.kind})`,
+                        debit: r.amount,
+                        credit: 0,
+                      })),
+                      dateFrom || undefined,
+                      dateTo || undefined
+                    );
+                    return (
+                      <>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, marginBottom: 12 }}>
+                          <div className="mini-stat"><span className="td-muted">Сальдо начальное</span><strong className="tabular-nums">{formatMoney(recSummary.openingBalance)}</strong></div>
+                          <div className="mini-stat"><span className="td-muted">Оборот (Дебет)</span><strong className="tabular-nums">{formatMoney(recSummary.debitTurnover)}</strong></div>
+                          <div className="mini-stat"><span className="td-muted">Оборот (Кредит)</span><strong className="tabular-nums">{formatMoney(recSummary.creditTurnover)}</strong></div>
+                          <div className="mini-stat"><span className="td-muted">Сальдо конечное</span><strong className="tabular-nums">{formatMoney(recSummary.closingBalance)}</strong></div>
+                        </div>
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Дата</th>
+                              <th>Документ</th>
+                              <th className="num">Дебет</th>
+                              <th className="num">Кредит</th>
+                              <th className="num">Сальдо</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {recSummary.rows.map((r, idx) => (
+                              <tr key={idx}>
+                                <td className="mono">{r.date}</td>
+                                <td className="font-medium">{r.doc}</td>
+                                <td className="num mono">{r.debit > 0 ? formatMoney(r.debit) : '—'}</td>
+                                <td className="num mono">{r.credit > 0 ? formatMoney(r.credit) : '—'}</td>
+                                <td className="num mono font-medium">{formatMoney(r.runningBalance)}</td>
+                              </tr>
+                            ))}
+                            {recSummary.rows.length === 0 && (
+                              <tr>
+                                <td colSpan={5} className="empty-table-cell">
+                                  Документов за выбранный период нет
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>

@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CrmSettings,
   ServiceItem,
+  StaffMember,
   TAX_SYSTEMS,
   TaxSystem,
   WarehouseItem,
+  buildDefaultSettings,
   formatMoney,
   formatQty,
 } from '../types';
+import { resolveServicePrice } from '../logic/settings';
 import { clampNonNegative, clampPct, roundMoney, roundQty } from '../logic/math';
 
 type SvcTab =
@@ -36,6 +40,8 @@ interface ServiceItemModalProps {
   isNew: boolean;
   allServices: ServiceItem[];
   warehouse: WarehouseItem[];
+  staff?: StaffMember[];
+  settings?: CrmSettings;
   onClose: () => void;
   onSave: (service: ServiceItem) => void;
   onDelete?: (serviceId: string) => void;
@@ -48,6 +54,8 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
   isNew,
   allServices,
   warehouse,
+  staff = [],
+  settings,
   onClose,
   onSave,
   onDelete,
@@ -218,39 +226,88 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                 </div>
               )}
 
-              {activeTab === 'price' && (
-                <div className="svc-pane">
-                  <div className="form-grid-2">
-                    <label className="form-field">
-                      <span>Базовая цена, ₽</span>
-                      <input
-                        type="number"
-                        step="any"
-                        min={0}
-                        value={draft.price}
-                        onChange={(e) =>
-                          setDraft({ ...draft, price: clampNonNegative(Number(e.target.value)) })
-                        }
-                      />
-                    </label>
-                    <label className="form-field">
-                      <span>Норма-часы</span>
-                      <input
-                        type="number"
-                        step="any"
-                        min={0}
-                        value={draft.normHours}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            normHours: clampNonNegative(Number(e.target.value)),
-                          })
-                        }
-                      />
-                    </label>
+              {activeTab === 'price' && (() => {
+                const effSettings = settings ?? buildDefaultSettings();
+                const complexities = effSettings.complexities ?? ['Основной класс', 'Средняя', 'Высокая'];
+                const calcPrice = resolveServicePrice(draft, undefined, effSettings);
+                return (
+                  <div className="svc-pane" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <div className="form-grid-2">
+                      <label className="form-field">
+                        <span>Базовая цена, ₽</span>
+                        <input
+                          type="number"
+                          step="any"
+                          min={0}
+                          value={draft.price}
+                          onChange={(e) =>
+                            setDraft({ ...draft, price: clampNonNegative(Number(e.target.value)) })
+                          }
+                        />
+                      </label>
+                      <label className="form-field">
+                        <span>Норма-часы</span>
+                        <input
+                          type="number"
+                          step="any"
+                          min={0}
+                          value={draft.normHours}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              normHours: clampNonNegative(Number(e.target.value)),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <div className="info-callout">
+                      Режим цены из настроек:{' '}
+                      <strong>
+                        {effSettings.fixedServicePrice === false
+                          ? `Нормо-часы × ставка (${draft.normHours} н/ч × ${formatMoney(effSettings.normHourRate ?? 2200)} = ${formatMoney(calcPrice)})`
+                          : `Фиксированная (${formatMoney(draft.price)})`}
+                      </strong>
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>
+                        Цена по классам авто (Сложность работ)
+                      </div>
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Класс авто / Сложность</th>
+                            <th style={{ textAlign: 'right' }}>Переопределение цены (₽)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {complexities.map((cx) => (
+                            <tr key={cx}>
+                              <td>{cx}</td>
+                              <td style={{ textAlign: 'right' }}>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  placeholder={String(calcPrice)}
+                                  style={{ width: 130, textAlign: 'right' }}
+                                  value={draft.priceByComplexity?.[cx] ?? ''}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    const next = { ...(draft.priceByComplexity ?? {}) };
+                                    if (raw === '' || Number(raw) <= 0) delete next[cx];
+                                    else next[cx] = clampNonNegative(Number(raw));
+                                    setDraft({ ...draft, priceByComplexity: next });
+                                  }}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {activeTab === 'salary' && (
                 <div className="svc-pane">
@@ -292,7 +349,78 @@ export const ServiceItemModal: React.FC<ServiceItemModalProps> = ({
                   <div className="info-callout">
                     Расчёт ФОТ при цене {formatMoney(draft.price)}:{' '}
                     <strong>{formatMoney(salaryPreview)}</strong> мастеру за 1 ед. услуги.
+                    <br />
+                    <span className="td-muted" style={{ fontSize: 12 }}>
+                      Приоритет Splus: Персональная ставка в услуге → Ставка в сотруднике → Услуга по умолчанию → Сотрудник по умолчанию.
+                    </span>
                   </div>
+                  {staff.filter((m) => !m.deleted).length > 0 && (
+                    <div style={{ marginTop: 12 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>
+                        Индивидуальные ставки исполнителей для этой услуги
+                      </div>
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Сотрудник</th>
+                            <th>Тип</th>
+                            <th style={{ textAlign: 'right' }}>Значение</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {staff
+                            .filter((m) => !m.deleted)
+                            .map((m) => {
+                              const ov = draft.salaryOverridesByStaff?.[m.id];
+                              return (
+                                <tr key={m.id}>
+                                  <td>
+                                    <strong>{m.name}</strong>
+                                    <div className="td-muted" style={{ fontSize: 11 }}>{m.role}</div>
+                                  </td>
+                                  <td>
+                                    <select
+                                      value={ov?.type ?? 'default'}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        const next = { ...(draft.salaryOverridesByStaff ?? {}) };
+                                        if (val === 'default') delete next[m.id];
+                                        else next[m.id] = { type: val as 'percent' | 'fixed', value: ov?.value ?? draft.salaryValue };
+                                        setDraft({ ...draft, salaryOverridesByStaff: next });
+                                      }}
+                                    >
+                                      <option value="default">По умолчанию</option>
+                                      <option value="percent">% от услуги</option>
+                                      <option value="fixed">Фикс (₽)</option>
+                                    </select>
+                                  </td>
+                                  <td style={{ textAlign: 'right' }}>
+                                    {ov ? (
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={ov.type === 'percent' ? 100 : undefined}
+                                        style={{ width: 100, textAlign: 'right' }}
+                                        value={ov.value}
+                                        onChange={(e) => {
+                                          const next = {
+                                            ...(draft.salaryOverridesByStaff ?? {}),
+                                            [m.id]: { ...ov, value: clampNonNegative(Number(e.target.value)) },
+                                          };
+                                          setDraft({ ...draft, salaryOverridesByStaff: next });
+                                        }}
+                                      />
+                                    ) : (
+                                      <span className="td-muted">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
 

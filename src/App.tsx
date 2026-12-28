@@ -20,6 +20,7 @@ import {
   StatusId,
   getStatusMeta,
   WarehouseItem,
+  RoleId,
   WorkOrder,
   addDays,
   formatDateISO,
@@ -37,7 +38,13 @@ import {
   applyMultiLineAdjustment,
   applyStockReceipt,
   applyStockTransfer,
+  addReceiptLot,
   applyWorkOrderStockDelta,
+  buildInitialStockLots,
+  checkNegativeStock,
+  consumeFifoLots,
+  getTargetDeductionMap,
+  restoreFifoLots,
   revertWorkOrderStock,
 } from './logic/inventory';
 import { applySaleStockDelta, nextSaleNumber } from './logic/sales';
@@ -45,6 +52,7 @@ import { mirrorTasksIntoOrders, replaceOrderTasks } from './logic/tasks';
 import { mergeServices } from './logic/linking';
 import { duplicateWorkOrder } from './logic/orders';
 import { loadStateFromStorage, saveStateToStorage } from './logic/storage';
+import { ROLE_LABELS, canAccessSection } from './logic/settings';
 import {
   CalendarIcon,
   ClientsIcon,
@@ -69,7 +77,7 @@ import { ContractorsTab } from './components/ContractorsTab';
 import { StaffTab } from './components/StaffTab';
 import { TasksTab } from './components/TasksTab';
 import { OrdersTab } from './components/OrdersTab';
-import { OrderSettingsModal } from './components/OrderSettingsModal';
+import { OrderSettingsModal, SettingsLeftSection } from './components/OrderSettingsModal';
 import { BackupModal } from './components/BackupModal';
 
 const HOURS = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
@@ -177,6 +185,13 @@ export const App: React.FC = () => {
   // Backup Modal state
   const [backupOpen, setBackupOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsLeftSection>('general');
+  const [showCalendarTasks, setShowCalendarTasks] = useState(false);
+
+  const openSettings = (sec: SettingsLeftSection = 'general') => {
+    setSettingsSection(sec);
+    setSettingsModalOpen(true);
+  };
 
   // Current time clock
   const [nowMin, setNowMin] = useState<number>(() => {
@@ -325,14 +340,74 @@ export const App: React.FC = () => {
   };
 
   const handleSaveWorkOrder = (draft: WorkOrder) => {
+    // Check negative stock rule before mutating state
+    const existingPre = crm.workOrders.find((w) => w.id === draft.id);
+    const prevDedPre = existingPre?.deductedItems ?? {};
+    const targetDedPre = getTargetDeductionMap(draft);
+    const netDemandPre: Record<string, number> = {};
+    for (const [itemId, tgt] of Object.entries(targetDedPre)) {
+      const d = tgt - (prevDedPre[itemId] ?? 0);
+      if (d > 0) netDemandPre[itemId] = d;
+    }
+    const negCheck = checkNegativeStock(
+      crm.warehouse,
+      netDemandPre,
+      Boolean(crm.settings.allowNegativeStock)
+    );
+    if (!negCheck.ok) {
+      showToast(negCheck.errors[0]);
+      return;
+    }
+
     setCrm((prev) => {
       const existing = prev.workOrders.find((w) => w.id === draft.id);
       const prevDeducted = existing?.deductedItems ?? {};
       const deltaRes = applyWorkOrderStockDelta(prev.warehouse, prevDeducted, draft);
 
+      // Update FIFO stock lots & record FIFO COGS per item
+      let nextLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      const fifoCogs: Record<string, number> = { ...(existing?.fifoCogsByItem ?? {}) };
+      const whMap = new Map(prev.warehouse.map((w) => [w.id, w]));
+
+      for (const ch of deltaRes.changes) {
+        const whItem = whMap.get(ch.itemId);
+        const lineWh = draft.products.find((p) => p.itemId === ch.itemId)?.warehouse ?? whItem?.warehouse;
+        if (ch.delta < 0) {
+          // Stock decreased (consumed)
+          const resFifo = consumeFifoLots(
+            nextLots,
+            ch.itemId,
+            Math.abs(ch.delta),
+            whItem?.purchasePrice ?? 0,
+            lineWh
+          );
+          nextLots = resFifo.lots;
+          fifoCogs[ch.itemId] = (fifoCogs[ch.itemId] ?? 0) + resFifo.consumedCost;
+        } else if (ch.delta > 0) {
+          // Stock restored
+          nextLots = restoreFifoLots(
+            nextLots,
+            ch.itemId,
+            ch.delta,
+            whItem?.purchasePrice ?? 0,
+            lineWh
+          );
+          const avgCost = whItem?.purchasePrice ?? 0;
+          fifoCogs[ch.itemId] = Math.max(0, (fifoCogs[ch.itemId] ?? 0) - ch.delta * avgCost);
+        }
+      }
+
       const savedOrder: WorkOrder = {
         ...draft,
         deductedItems: deltaRes.deductedItems,
+        fifoCogsByItem: fifoCogs,
+        products: draft.products.map((p) => {
+          const itemCost = fifoCogs[p.itemId];
+          if (typeof itemCost === 'number' && itemCost > 0) {
+            return { ...p, fifoCostTotal: itemCost };
+          }
+          return p;
+        }),
       };
 
       const nextWorkOrders = existing
@@ -375,6 +450,7 @@ export const App: React.FC = () => {
                 work: workTitle,
                 status: savedOrder.status,
                 master: post.master,
+                color: savedOrder.color,
               }
             : b
         );
@@ -394,6 +470,7 @@ export const App: React.FC = () => {
           work: workTitle,
           status: savedOrder.status,
           master: post.master,
+          color: savedOrder.color,
         };
         savedOrder.bookingId = newBk.id;
         nextBookings = [...prev.bookings, newBk];
@@ -411,6 +488,7 @@ export const App: React.FC = () => {
       return {
         ...prev,
         warehouse: deltaRes.warehouse,
+        stockLots: nextLots,
         workOrders: mirrorTasksIntoOrders(nextWorkOrders, nextTasks),
         tasks: nextTasks,
         bookings: nextBookings,
@@ -586,23 +664,31 @@ export const App: React.FC = () => {
     supplier: string;
     invoiceNumber: string;
     invoiceDate: string;
+    warehouse?: string;
+    withVat?: boolean;
     comment: string;
   }) => {
     setCrm((prev) => {
       const res = applyStockReceipt(prev.warehouse, prev.receipts, input);
       if (!res.receipt) return prev;
+      const whItem = prev.warehouse.find((w) => w.id === input.itemId);
       const enriched = {
         ...res.receipt,
         number: String(prev.receipts.length + 1),
         invoiceNumber: input.invoiceNumber,
         invoiceDate: input.invoiceDate,
+        warehouse: input.warehouse || whItem?.warehouse || 'Основной склад',
+        withVat: input.withVat,
         createdBy: 'Администратор',
       };
-      showToast('Оприходовано +' + enriched.qty + ' («' + enriched.itemName + '»)');
+      const baseLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      const nextLots = addReceiptLot(baseLots, enriched, enriched.warehouse);
+      showToast('Оприходовано +' + enriched.qty + ' («' + enriched.itemName + '», FIFO-партия создана)');
       return {
         ...prev,
         warehouse: res.warehouse,
         receipts: [enriched, ...prev.receipts],
+        stockLots: nextLots,
       };
     });
   };
@@ -640,11 +726,27 @@ export const App: React.FC = () => {
   const handleSaveSale = (sale: Sale, isNew: boolean) => {
     setCrm((prev) => {
       const existing = prev.sales.find((s) => s.id === sale.id);
-      const stockRes = applySaleStockDelta(prev.warehouse, existing?.deductedItems ?? {}, sale);
-      const saved: Sale = { ...sale, deductedItems: stockRes.deductedItems };
+      const prevDed = existing?.deductedItems ?? {};
+      const stockRes = applySaleStockDelta(prev.warehouse, prevDed, sale);
+      let nextLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      const fifoCogs: Record<string, number> = { ...(existing?.fifoCogsByItem ?? {}) };
+      const allIds = new Set([...Object.keys(prevDed), ...Object.keys(stockRes.deductedItems)]);
+      for (const itemId of allIds) {
+        const diff = (stockRes.deductedItems[itemId] ?? 0) - (prevDed[itemId] ?? 0);
+        const whItem = prev.warehouse.find((w) => w.id === itemId);
+        if (diff > 0) {
+          const rf = consumeFifoLots(nextLots, itemId, diff, whItem?.purchasePrice ?? 0, whItem?.warehouse);
+          nextLots = rf.lots;
+          fifoCogs[itemId] = (fifoCogs[itemId] ?? 0) + rf.consumedCost;
+        } else if (diff < 0) {
+          nextLots = restoreFifoLots(nextLots, itemId, Math.abs(diff), whItem?.purchasePrice ?? 0, whItem?.warehouse);
+        }
+      }
+      const saved: Sale = { ...sale, deductedItems: stockRes.deductedItems, fifoCogsByItem: fifoCogs };
       return {
         ...prev,
         warehouse: stockRes.warehouse,
+        stockLots: nextLots,
         sales: isNew
           ? [saved, ...prev.sales]
           : prev.sales.map((s) => (s.id === saved.id ? saved : s)),
@@ -865,10 +967,13 @@ export const App: React.FC = () => {
         comment: `Приёмка по заказу поставщику`,
       });
       showToast(`Принято на склад: ${so.itemName} (+${so.qty} ${so.unit})`);
+      const baseLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      const nextLots = rcpt.receipt ? addReceiptLot(baseLots, rcpt.receipt) : baseLots;
       return {
         ...prev,
         warehouse: rcpt.warehouse,
         receipts: rcpt.receipts,
+        stockLots: nextLots,
         supplierOrders: prev.supplierOrders.map((x) =>
           x.id === orderId ? { ...x, status: 'received' } : x
         ),
@@ -989,7 +1094,7 @@ export const App: React.FC = () => {
             <span className="brand-name">ГАЗ-Сервис №1</span>
           </div>
           <nav className="topbar-nav" aria-label="Основное меню">
-            {NAV_ITEMS.map((item) => (
+            {NAV_ITEMS.filter((it) => canAccessSection(crm.settings.activeRoleId, it.id, crm.settings)).map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -1003,16 +1108,38 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-right">
-          <span className="local-mode-pill" title="Работает локально в браузере без зависимости от интернета">
-            <span className="local-dot" />
-            Локальный режим · данные на устройстве
-          </span>
+          <select
+            aria-label="Предпросмотр роли доступа"
+            title="Переключатель роли для предпросмотра прав доступа Splus"
+            className="topbar-backup-btn desktop-only"
+            style={{ paddingRight: 10 }}
+            value={crm.settings.activeRoleId ?? 'admin'}
+            onChange={(e) => {
+              const nextRole = e.target.value as RoleId;
+              handleUpdateSettings({ ...crm.settings, activeRoleId: nextRole });
+              showToast(`Роль предпросмотра: ${ROLE_LABELS[nextRole]}`);
+            }}
+          >
+            {(Object.keys(ROLE_LABELS) as RoleId[]).map((r) => (
+              <option key={r} value={r} style={{ color: '#0f172a' }}>
+                Роль: {ROLE_LABELS[r]}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className="topbar-backup-btn"
+            title="Глобальные настройки CRM (Splus)"
+            onClick={() => openSettings('general')}
+          >
+            ⚙ Настройки
+          </button>
+          <button
+            type="button"
+            className="topbar-backup-btn desktop-only"
             onClick={() => setBackupOpen(true)}
           >
-            Данные и бэкап
+            Бэкап
           </button>
         </div>
       </header>
@@ -1064,7 +1191,7 @@ export const App: React.FC = () => {
       <div className="app-body">
         {/* Desktop Left Sidebar */}
         <aside className="sidebar no-print" aria-label="Боковая панель">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((it) => canAccessSection(crm.settings.activeRoleId, it.id, crm.settings)).map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -1096,7 +1223,7 @@ export const App: React.FC = () => {
               onDuplicateWorkOrder={handleDuplicateWorkOrder}
               onDeleteWorkOrder={handleDeleteWorkOrder}
               onChangeWorkOrderStatus={handleChangeWorkOrderStatus}
-              onOpenSettings={() => setSettingsModalOpen(true)}
+              onOpenSettings={() => openSettings('orders')}
             />
           )}
 
@@ -1123,6 +1250,8 @@ export const App: React.FC = () => {
               adjustments={crm.adjustments}
               transfers={crm.transfers ?? []}
               supplierOrders={crm.supplierOrders}
+              stockLots={crm.stockLots ?? []}
+              settings={crm.settings}
               categories={crm.warehouseCategories ?? []}
               onAddCategory={(name) =>
                 setCrm((prev) => ({
@@ -1146,6 +1275,8 @@ export const App: React.FC = () => {
             <ServicesTab
               services={crm.services}
               warehouse={crm.warehouse}
+              staff={crm.staff}
+              settings={crm.settings}
               categories={crm.serviceCategories ?? []}
               complexities={crm.settings.complexities}
               onAddCategory={(name) =>
@@ -1166,6 +1297,7 @@ export const App: React.FC = () => {
               workOrders={crm.workOrders}
               sales={crm.sales}
               discountCards={crm.settings.discountCards}
+              settings={crm.settings}
               categories={crm.contractorCategories ?? []}
               onAddCategory={(name) =>
                 setCrm((prev) => ({
@@ -1194,6 +1326,9 @@ export const App: React.FC = () => {
             <StaffTab
               staff={crm.staff}
               workOrders={crm.workOrders}
+              sales={crm.sales}
+              services={crm.services}
+              settings={crm.settings}
               salaryAccruals={crm.salaryAccruals ?? []}
               salaryPayouts={crm.salaryPayouts ?? []}
               timesheets={crm.timesheets ?? []}
@@ -1242,6 +1377,9 @@ export const App: React.FC = () => {
               transfers={crm.transfers ?? []}
               salaryAccruals={crm.salaryAccruals ?? []}
               timesheets={crm.timesheets ?? []}
+              services={crm.services}
+              supplierOrders={crm.supplierOrders}
+              customerOrders={crm.customerOrders ?? []}
               settings={crm.settings}
               onOpenWorkOrder={(wo) => {
                 setEditingWorkOrder(wo);
@@ -1271,6 +1409,23 @@ export const App: React.FC = () => {
 
                 <h1 className="date-title">{dateTitle}</h1>
 
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13, cursor: 'pointer', padding: '5px 10px', borderRadius: 8, border: '1px solid var(--border)', background: showCalendarTasks ? '#eff6ff' : '#fff' }}>
+                    <input
+                      type="checkbox"
+                      checked={showCalendarTasks}
+                      onChange={(e) => setShowCalendarTasks(e.target.checked)}
+                    />
+                    <span>Показать задачи</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    title="Настройки календаря (рабочие часы, интервал, посты)"
+                    onClick={() => openSettings('calendar')}
+                  >
+                    ⚙ Календарь ({crm.settings.calendarSettings?.dayStepMinutes ?? 30}м)
+                  </button>
                 <div className="view-switcher">
                   {(
                     [
@@ -1288,6 +1443,7 @@ export const App: React.FC = () => {
                       {v.label}
                     </button>
                   ))}
+                </div>
                 </div>
               </div>
 
@@ -1424,6 +1580,29 @@ export const App: React.FC = () => {
               </div>
 
               {/* === DESKTOP DAY VIEW === */}
+              {showCalendarTasks && (() => {
+                const calTasks = crm.tasks.filter(
+                  (t) => !t.cancelled && (view === 'day' ? t.dueDate === currentDate : true)
+                );
+                return (
+                  <div style={{ padding: '8px 12px', marginBottom: 10, borderRadius: 8, background: '#eff6ff', border: '1px solid #bfdbfe', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <strong style={{ fontSize: 12, color: '#1e40af' }}>Задачи ({calTasks.length}):</strong>
+                    {calTasks.length === 0 ? (
+                      <span style={{ fontSize: 12, color: '#64748b' }}>На выбранную дату задач нет</span>
+                    ) : (
+                      calTasks.slice(0, 6).map((t) => (
+                        <span
+                          key={t.id}
+                          style={{ fontSize: 12, padding: '2px 8px', borderRadius: 6, background: t.done ? '#dcfce7' : '#fff', border: '1px solid #cbd5e1', color: '#0f172a' }}
+                        >
+                          {t.done ? '✓ ' : '• '}{t.title}{t.dueDate ? ` (${t.dueDate})` : ''}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                );
+              })()}
+
               {view === 'day' && (
                 <>
                   <div className="day-grid-wrap desktop-only">
@@ -1677,16 +1856,16 @@ export const App: React.FC = () => {
                                   <div
                                     key={b.id}
                                     className="week-card"
-                                    style={{ backgroundColor: st.color }}
+                                    style={{ backgroundColor: b.color || st.color }}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       openEdit(b);
                                     }}
                                   >
                                     <div className="week-card-line1">
-                                      {formatMin(b.startMin)} {b.vehicle}
+                                      {formatMin(b.startMin)} {b.vehicle} ({b.plate})
                                     </div>
-                                    <div className="week-card-line2">{b.plate}</div>
+                                    <div className="week-card-line2">{b.client}</div>
                                   </div>
                                 );
                               })}
@@ -1734,7 +1913,7 @@ export const App: React.FC = () => {
                               <div
                                 key={b.id}
                                 className="month-pill"
-                                style={{ backgroundColor: getStatusMeta(activeStatuses, b.status).color }}
+                                style={{ backgroundColor: b.color || getStatusMeta(activeStatuses, b.status).color }}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   openEdit(b);
@@ -1773,6 +1952,7 @@ export const App: React.FC = () => {
       {/* Full Relational Work Order Modal */}
       <WorkOrderModal
         open={woModalOpen}
+        allWorkOrders={crm.workOrders}
         settings={crm.settings}
         initialOrder={editingWorkOrder}
         warehouse={crm.warehouse}
@@ -1791,6 +1971,7 @@ export const App: React.FC = () => {
       {/* Orders & CRM Settings Modal */}
       <OrderSettingsModal
         open={settingsModalOpen}
+        initialSection={settingsSection}
         settings={crm.settings}
         clients={crm.clients}
         onClose={() => setSettingsModalOpen(false)}

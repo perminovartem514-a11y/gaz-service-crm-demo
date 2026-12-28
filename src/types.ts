@@ -13,8 +13,8 @@ export type NavTab =
 
 export type CalendarView = 'day' | 'week' | 'month';
 
-export type TaxSystem = 'УСН' | 'АУСН' | 'ОСНО' | 'ПСН';
-export type UnitType = 'шт' | 'л' | 'компл' | 'м' | 'кг';
+export type TaxSystem = 'УСН' | 'УСН Доход' | 'УСН Доход-Расход' | 'АУСН' | 'ОСНО' | 'ПСН' | 'ЕСХН';
+export type UnitType = 'шт' | 'л' | 'компл' | 'м' | 'кг' | 'ед' | 'г' | 'мл';
 export type ItemType = 'product' | 'consumable';
 export type ComplexityLevel = string;
 export type DiscountType = 'pct' | 'rub';
@@ -41,6 +41,11 @@ export interface DiscountCardItem {
   id: string;
   name: string;
   discountPct: number;
+  /** Separate discount % on services (Splus) */
+  serviceDiscountPct?: number;
+  /** Separate discount % on goods/products (Splus) */
+  productDiscountPct?: number;
+  cardType?: 'fixed' | 'cumulative';
 }
 
 export interface RequiredFieldsSettings {
@@ -53,17 +58,106 @@ export interface RequiredFieldsSettings {
   appealReason: boolean;
 }
 
+export type RequiredDocType = 'workOrder' | 'customerOrder' | 'receipt';
+
+export interface RequiredFieldsRuleSet {
+  anyStatus: Record<string, boolean>;
+  completedStatus: Record<string, boolean>;
+}
+
+export type RequiredFieldsMatrix = Record<RequiredDocType, RequiredFieldsRuleSet>;
+
+export interface PriceTypeItem {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+  /** Markup % over purchase price when generating prices automatically */
+  markupPct: number;
+}
+
+export interface MarkupRule {
+  id: string;
+  priceFrom: number;
+  priceTo: number;
+  markupPct: number;
+}
+
+export interface AutoRecommendationRule {
+  id: string;
+  name: string;
+  intervalKm: number;
+  intervalDays: number;
+  recType: 'service' | 'product';
+  estimatedPrice?: number;
+}
+
+export type RoleId = 'admin' | 'advisor' | 'mechanic' | 'storekeeper';
+export type PermissionLevel = 'full' | 'read' | 'none';
+export type PermissionSection =
+  | 'calendar'
+  | 'orders'
+  | 'sales'
+  | 'warehouse'
+  | 'services'
+  | 'clients'
+  | 'staff'
+  | 'tasks'
+  | 'reports'
+  | 'settings';
+
+export type RolePermissionMatrix = Record<RoleId, Record<PermissionSection, PermissionLevel>>;
+
+export type DayStepMinutes = 10 | 15 | 30 | 60;
+
+export interface CalendarSettings {
+  timeZone: string;
+  weekdayStart: string; // HH:mm
+  weekdayEnd: string;   // HH:mm
+  weekendStart: string; // HH:mm
+  weekendEnd: string;   // HH:mm
+  autoFillEndDate: boolean;
+  dayStepMinutes: DayStepMinutes;
+  visiblePostIds: number[];
+}
+
 export interface CrmSettings {
   companyName: string;
   companyInn: string;
   companyAddress: string;
   companyPhone: string;
+  companyDirector?: string;
+  companyOgrn?: string;
+  companyBank?: string;
+  companyBik?: string;
+  companyAccount?: string;
   posts: PostItem[];
   statuses: StatusMeta[];
   adSources: string[];
   complexities: string[];
   discountCards: DiscountCardItem[];
   requiredFields: RequiredFieldsSettings;
+  /** Splus Global Settings Engine (strictly without cashbox/money) */
+  normHourRate?: number;
+  fixedServicePrice?: boolean;
+  costMethod?: 'FIFO';
+  allowNegativeStock?: boolean;
+  searchAnalogues?: boolean;
+  includeConsumablesInOrderTotal?: boolean;
+  deductConsumablesFromExecutorPay?: boolean;
+  applyDiscountToOutputPay?: boolean;
+  applyDiscountToResponsiblePay?: boolean;
+  avgDailyMileageKm?: number;
+  mileageControl?: boolean;
+  autoRecommendationMode?: 'mileage_or_time' | 'mileage_only' | 'time_only';
+  autoRecommendationRules?: AutoRecommendationRule[];
+  warrantyText?: string;
+  requiredFieldsMatrix?: RequiredFieldsMatrix;
+  priceTypes?: PriceTypeItem[];
+  markupRules?: MarkupRule[];
+  warehouses?: string[];
+  rolePermissions?: RolePermissionMatrix;
+  activeRoleId?: RoleId;
+  calendarSettings?: CalendarSettings;
 }
 
 export interface Booking {
@@ -82,6 +176,7 @@ export interface Booking {
   status: StatusId;
   master: string;
   notes?: string;
+  color?: string;
 }
 
 export interface WarehouseItem {
@@ -102,6 +197,8 @@ export interface WarehouseItem {
   quickAccess: boolean;
   marked: boolean;
   deleted?: boolean;
+  stockByWarehouse?: Record<string, number>;
+  pricesByType?: Record<string, number>;
 }
 
 export interface LinkedItemRef {
@@ -125,6 +222,8 @@ export interface ServiceItem {
   consumables: LinkedItemRef[];
   linkedProducts: LinkedItemRef[];
   linkedServiceIds: string[];
+  priceByComplexity?: Record<string, number>;
+  salaryOverridesByStaff?: Record<string, { type: 'percent' | 'fixed'; value: number }>;
 }
 
 export interface VehicleRecord {
@@ -139,11 +238,18 @@ export interface VehicleRecord {
 
 export type CounterpartyKind = 'person' | 'company';
 
+export type ContractKind = 'Продажа' | 'Поставка' | 'Комиссия' | 'Кредит' | 'Подотчет' | 'Зарплата' | 'Прочее';
+
 export interface ClientContract {
   id: string;
   name: string;
   number?: string;
   date?: string;
+  purchasePriceTypeId?: string;
+  salePriceTypeId?: string;
+  contractType?: ContractKind;
+  isDefault?: boolean;
+  comment?: string;
 }
 
 export interface ClientAppeal {
@@ -214,6 +320,25 @@ export interface StaffMember {
   fixedSalary?: number;
   hourlyRate?: number;
   baseSalary?: number;
+  baseSalaryPayoutDay?: number;
+  timesheetDayRate?: number;
+  timesheetHourRate?: number;
+  servicePercentOverrides?: Record<string, number>;
+  serviceFixedOverrides?: Record<string, number>;
+  extraPercents?: StaffExtraPercents;
+}
+
+export interface StaffExtraPercents {
+  totalRevenuePct?: number;
+  responsibleRevenuePct?: number;
+  totalServicesPct?: number;
+  responsibleServicesPct?: number;
+  totalGoodsRevenuePct?: number;
+  responsibleGoodsRevenuePct?: number;
+  totalGoodsProfitPct?: number;
+  responsibleGoodsProfitPct?: number;
+  totalGrossProfitPct?: number;
+  responsibleGrossProfitPct?: number;
 }
 
 export interface SalaryAccrual {
@@ -259,6 +384,8 @@ export interface WorkOrderServiceLine {
   salaryType: 'percent' | 'fixed';
   salaryValue: number;
   comment?: string;
+  normHours?: number;
+  consumables?: LinkedItemRef[];
 }
 
 export interface WorkOrderProductLine {
@@ -275,17 +402,27 @@ export interface WorkOrderProductLine {
   source: 'manual' | 'service' | 'consumable';
   sourceLabel?: string;
   stockGroup?: 'warehouse' | 'order' | 'client';
+  /** Actual FIFO cost total computed when consumed */
+  fifoCostTotal?: number;
+  priceTypeId?: string;
 }
+
+export type RecommendationStatus = 'new' | 'planned' | 'converted' | 'declined';
 
 export interface WorkOrderRecommendation {
   id: string;
   text: string;
   remindClient: boolean;
   done: boolean;
+  status?: RecommendationStatus;
+  node?: string;
   side?: '' | 'left' | 'right';
   recType?: 'product' | 'service';
   urgency?: 'Низкая' | 'Средняя' | 'Срочно';
   price?: number;
+  qty?: number;
+  itemId?: string;
+  serviceId?: string;
 }
 
 export interface WorkOrderTask {
@@ -350,6 +487,26 @@ export interface WorkOrder {
   askReview?: boolean;
   /** Idempotent map of itemId -> qty currently deducted from warehouse.stockQty */
   deductedItems: Record<string, number>;
+  /** Custom calendar color (hex) */
+  color?: string;
+  /** Applied sale price type from contractor contract */
+  priceTypeId?: string;
+  /** Recorded FIFO COGS per itemId for gross profit */
+  fifoCogsByItem?: Record<string, number>;
+}
+
+export interface StockLot {
+  id: string;
+  itemId: string;
+  receiptId?: string;
+  receiptNumber: string;
+  date: string;
+  warehouse: string;
+  initialQty: number;
+  remainingQty: number;
+  purchasePrice: number;
+  supplier: string;
+  withVat?: boolean;
 }
 
 export interface StockReceipt {
@@ -360,6 +517,8 @@ export interface StockReceipt {
   date: string;
   itemId: string;
   itemName: string;
+  warehouse?: string;
+  withVat?: boolean;
   qty: number;
   purchasePrice: number;
   supplier: string;
@@ -469,6 +628,9 @@ export interface Sale {
   comment: string;
   /** Idempotent map of itemId -> qty deducted from warehouse while status === 'shipped' */
   deductedItems: Record<string, number>;
+  fifoCogsByItem?: Record<string, number>;
+  priceTypeId?: string;
+  discountCard?: string;
 }
 
 export type CustomerOrderStatus = 'new' | 'ordered' | 'ready' | 'shipped' | 'cancelled';
@@ -552,7 +714,8 @@ export interface CrmTask {
 }
 
 export interface CrmState {
-  schemaVersion: 4;
+  schemaVersion: 5;
+  stockLots?: StockLot[];
   bookings: Booking[];
   workOrders: WorkOrder[];
   warehouse: WarehouseItem[];
@@ -750,20 +913,134 @@ export function getStatusMeta(statuses: StatusMeta[] | undefined, id: StatusId):
   );
 }
 
+export const DEFAULT_WARRANTY_TEXT =
+  '1. Гарантия на выполненные работы составляет 30 календарных дней или 5 000 км пробега (что наступит ранее).\n' +
+  '2. Гарантия на установленные оригинальные запчасти ГАЗ — 6 месяцев при соблюдении регламента ТО.\n' +
+  '3. Гарантия не распространяется на расходные материалы и детали, предоставленные заказчиком.';
+
+export function buildDefaultRequiredFieldsMatrix(): RequiredFieldsMatrix {
+  return {
+    workOrder: {
+      anyStatus: {
+        clientName: true,
+        clientPhone: false,
+        vehicleModel: true,
+        vehiclePlate: false,
+        postId: false,
+        mileage: false,
+        appealReason: false,
+        responsible: false,
+      },
+      completedStatus: {
+        clientName: true,
+        clientPhone: true,
+        vehicleModel: true,
+        vehiclePlate: true,
+        postId: true,
+        mileage: true,
+        appealReason: false,
+        responsible: false,
+      },
+    },
+    customerOrder: {
+      anyStatus: {
+        clientName: true,
+        clientPhone: false,
+        deliveryDate: false,
+      },
+      completedStatus: {
+        clientName: true,
+        clientPhone: true,
+        deliveryDate: true,
+      },
+    },
+    receipt: {
+      anyStatus: {
+        supplier: true,
+        invoiceNumber: false,
+        warehouse: true,
+      },
+      completedStatus: {
+        supplier: true,
+        invoiceNumber: true,
+        warehouse: true,
+      },
+    },
+  };
+}
+
+export function buildDefaultRolePermissions(): RolePermissionMatrix {
+  return {
+    admin: {
+      calendar: 'full',
+      orders: 'full',
+      sales: 'full',
+      warehouse: 'full',
+      services: 'full',
+      clients: 'full',
+      staff: 'full',
+      tasks: 'full',
+      reports: 'full',
+      settings: 'full',
+    },
+    advisor: {
+      calendar: 'full',
+      orders: 'full',
+      sales: 'full',
+      warehouse: 'read',
+      services: 'read',
+      clients: 'full',
+      staff: 'read',
+      tasks: 'full',
+      reports: 'read',
+      settings: 'none',
+    },
+    mechanic: {
+      calendar: 'read',
+      orders: 'read',
+      sales: 'none',
+      warehouse: 'read',
+      services: 'read',
+      clients: 'none',
+      staff: 'none',
+      tasks: 'full',
+      reports: 'none',
+      settings: 'none',
+    },
+    storekeeper: {
+      calendar: 'none',
+      orders: 'read',
+      sales: 'full',
+      warehouse: 'full',
+      services: 'read',
+      clients: 'read',
+      staff: 'none',
+      tasks: 'full',
+      reports: 'read',
+      settings: 'none',
+    },
+  };
+}
+
 export function buildDefaultSettings(): CrmSettings {
   return {
     companyName: 'ООО «ГАЗ-Сервис №1» (демо)',
     companyInn: '7800000001 / КПП 780001001',
     companyAddress: 'г. Санкт-Петербург, пр. Демонстрационный, д. 12, бокс 1–3',
     companyPhone: '+7 (812) 000-01-01',
+    companyDirector: 'Перминов С. А. (демо)',
+    companyOgrn: '1207800000001',
+    companyBank: 'АО «Демо-Банк»',
+    companyBik: '044030001',
+    companyAccount: '40702810000000000001',
     posts: POSTS.map((p) => ({ ...p })),
     statuses: STATUSES.map((s) => ({ ...s })),
     adSources: ['Постоянный клиент', 'Сайт', 'Рекомендация', '2ГИС'],
     complexities: ['Основной класс', 'Средняя', 'Высокая'],
     discountCards: [
-      { id: 'dc-1', name: 'Карта постоянного клиента 5%', discountPct: 5 },
-      { id: 'dc-2', name: 'Корпоративный автопарк 10%', discountPct: 10 },
-      { id: 'dc-3', name: 'VIP-партнёр 15%', discountPct: 15 },
+      { id: 'dc-1', name: 'Карта постоянного клиента (5% / 3%)', discountPct: 5, serviceDiscountPct: 5, productDiscountPct: 3, cardType: 'fixed' },
+      { id: 'dc-2', name: 'Корпоративный автопарк (10% / 7%)', discountPct: 10, serviceDiscountPct: 10, productDiscountPct: 7, cardType: 'fixed' },
+      { id: 'dc-3', name: 'VIP-партнёр (15% / 10%)', discountPct: 15, serviceDiscountPct: 15, productDiscountPct: 10, cardType: 'cumulative' },
     ],
     requiredFields: {
       clientName: false,
@@ -773,6 +1050,50 @@ export function buildDefaultSettings(): CrmSettings {
       postId: false,
       mileage: false,
       appealReason: false,
+    },
+    normHourRate: 2200,
+    fixedServicePrice: true,
+    costMethod: 'FIFO',
+    allowNegativeStock: false,
+    searchAnalogues: true,
+    includeConsumablesInOrderTotal: true,
+    deductConsumablesFromExecutorPay: false,
+    applyDiscountToOutputPay: true,
+    applyDiscountToResponsiblePay: true,
+    avgDailyMileageKm: 120,
+    mileageControl: true,
+    autoRecommendationMode: 'mileage_or_time',
+    autoRecommendationRules: [
+      { id: 'ar-1', name: 'Плановое ТО и замена масла ДВС', intervalKm: 10000, intervalDays: 180, recType: 'service', estimatedPrice: 3600 },
+      { id: 'ar-2', name: 'Проверка тормозных колодок и дисков', intervalKm: 15000, intervalDays: 365, recType: 'service', estimatedPrice: 1800 },
+      { id: 'ar-3', name: 'Замена приводного ремня и роликов', intervalKm: 60000, intervalDays: 730, recType: 'service', estimatedPrice: 4800 },
+    ],
+    warrantyText: DEFAULT_WARRANTY_TEXT,
+    requiredFieldsMatrix: buildDefaultRequiredFieldsMatrix(),
+    priceTypes: [
+      { id: 'pt-retail', name: 'Розничная', isDefault: true, markupPct: 45 },
+      { id: 'pt-wholesale', name: 'Оптовая', isDefault: false, markupPct: 20 },
+      { id: 'pt-corp', name: 'Корпоративная', isDefault: false, markupPct: 30 },
+      { id: 'pt-purchase', name: 'Закупочная', isDefault: false, markupPct: 0 },
+    ],
+    markupRules: [
+      { id: 'mr-1', priceFrom: 0, priceTo: 500, markupPct: 80 },
+      { id: 'mr-2', priceFrom: 500.01, priceTo: 2000, markupPct: 50 },
+      { id: 'mr-3', priceFrom: 2000.01, priceTo: 10000, markupPct: 35 },
+      { id: 'mr-4', priceFrom: 10000.01, priceTo: 9999999, markupPct: 20 },
+    ],
+    warehouses: ['Основной склад', 'Склад расходников', 'Моторный участок'],
+    rolePermissions: buildDefaultRolePermissions(),
+    activeRoleId: 'admin',
+    calendarSettings: {
+      timeZone: 'Europe/Moscow',
+      weekdayStart: '08:00',
+      weekdayEnd: '21:00',
+      weekendStart: '09:00',
+      weekendEnd: '19:00',
+      autoFillEndDate: true,
+      dayStepMinutes: 30,
+      visiblePostIds: [1, 2, 3],
     },
   };
 }
@@ -881,5 +1202,5 @@ export function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export const TAX_SYSTEMS: TaxSystem[] = ['УСН', 'АУСН', 'ОСНО', 'ПСН'];
-export const UNIT_TYPES: UnitType[] = ['шт', 'л', 'компл', 'м', 'кг'];
+export const TAX_SYSTEMS: TaxSystem[] = ['ОСНО', 'УСН Доход', 'УСН Доход-Расход', 'УСН', 'ПСН', 'АУСН', 'ЕСХН'];
+export const UNIT_TYPES: UnitType[] = ['шт', 'л', 'компл', 'м', 'кг', 'ед', 'г', 'мл'];

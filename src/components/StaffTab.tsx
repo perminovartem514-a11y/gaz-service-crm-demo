@@ -1,16 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CrmSettings,
+  Sale,
   SalaryAccrual,
+  ServiceItem,
+  StaffExtraPercents,
   SalaryPayout,
   StaffMember,
   StaffSalaryScheme,
   TimesheetCode,
   TimesheetRecord,
   WorkOrder,
+  buildDefaultSettings,
   formatMoney,
   formatRuDateTime,
   makeId,
 } from '../types';
+import { calcCompanySalarySummary, calcOrderSalaryBreakdown, copySalarySettings } from '../logic/salary';
+import { calcReconciliation } from '../logic/reports';
 import { calcServiceLineSalary } from '../logic/math';
 
 type StaffSubTab = 'staff' | 'accruals' | 'payouts' | 'deleted' | 'timesheet';
@@ -19,6 +26,9 @@ type EmpCardTab = 'main' | 'passport' | 'salary' | 'reconcile';
 interface StaffTabProps {
   staff: StaffMember[];
   workOrders: WorkOrder[];
+  sales?: Sale[];
+  services?: ServiceItem[];
+  settings?: CrmSettings;
   salaryAccruals: SalaryAccrual[];
   salaryPayouts: SalaryPayout[];
   timesheets: TimesheetRecord[];
@@ -44,6 +54,9 @@ const SALARY_SUBTABS: { id: StaffSalaryScheme; label: string }[] = [
 export const StaffTab: React.FC<StaffTabProps> = ({
   staff,
   workOrders,
+  sales = [],
+  services = [],
+  settings,
   salaryAccruals,
   salaryPayouts,
   timesheets,
@@ -65,6 +78,12 @@ export const StaffTab: React.FC<StaffTabProps> = ({
   const [empTab, setEmpTab] = useState<EmpCardTab>('main');
 
   const [accrualModal, setAccrualModal] = useState(false);
+  const [copyFromStaffId, setCopyFromStaffId] = useState('');
+  const effSettings = settings ?? buildDefaultSettings();
+  const splusSalarySummary = useMemo(
+    () => calcCompanySalarySummary(workOrders, sales, services, staff, timesheets, effSettings),
+    [workOrders, sales, services, staff, timesheets, effSettings]
+  );
   const [accStaffId, setAccStaffId] = useState(staff[0]?.id ?? '');
   const [accAmount, setAccAmount] = useState('2000');
   const [accComment, setAccComment] = useState('');
@@ -78,26 +97,44 @@ export const StaffTab: React.FC<StaffTabProps> = ({
   const activeStaff = useMemo(() => staff.filter((s) => !s.deleted), [staff]);
   const deletedStaff = useMemo(() => staff.filter((s) => Boolean(s.deleted)), [staff]);
 
-  // Auto-calculated accruals from WorkOrders
+  // Auto-calculated accruals from WorkOrders using exact Splus Salary Engine
   const autoAccruals = useMemo(() => {
     const out: SalaryAccrual[] = [];
     for (const wo of workOrders) {
-      for (const srv of wo.services) {
-        const amt = calcServiceLineSalary(srv);
-        if (amt <= 0) continue;
+      const goodsCost = wo.products
+        .filter((p) => p.source !== 'consumable' && p.stockGroup !== 'client')
+        .reduce((s, p) => s + (p.fifoCostTotal ?? p.qty * p.purchasePrice), 0);
+      const consCost = wo.products
+        .filter((p) => p.source === 'consumable')
+        .reduce((s, p) => s + (p.fifoCostTotal ?? p.qty * p.purchasePrice), 0);
+      const br = calcOrderSalaryBreakdown(wo, services, staff, effSettings, goodsCost, consCost);
+      for (const el of br.executorLines) {
+        if (el.payAmount <= 0) continue;
         out.push({
-          id: 'auto-' + wo.id + '-' + srv.id,
+          id: 'auto-' + wo.id + '-' + el.staffId + '-' + el.serviceName,
           date: wo.startDateTime,
-          staffId: srv.executorId,
-          staffName: srv.executorName,
-          amount: amt,
-          comment: 'ЗН №' + wo.number + ' · ' + srv.name,
+          staffId: el.staffId,
+          staffName: el.staffName,
+          amount: el.payAmount,
+          comment: 'ЗН №' + wo.number + ' · ' + el.serviceName + ' (' + el.comment + ')',
+          workOrderNumber: wo.number,
+        });
+      }
+      for (const rl of br.responsibleLines) {
+        if (rl.amount <= 0) continue;
+        out.push({
+          id: 'auto-resp-' + wo.id + '-' + rl.staffId,
+          date: wo.startDateTime,
+          staffId: rl.staffId,
+          staffName: rl.staffName,
+          amount: rl.amount,
+          comment: 'ЗН №' + wo.number + ' · Ответственный (' + rl.comment + ')',
           workOrderNumber: wo.number,
         });
       }
     }
     return out;
-  }, [workOrders]);
+  }, [workOrders, services, staff, effSettings]);
 
   const allAccruals = useMemo(() => {
     return [...salaryAccruals, ...autoAccruals]
@@ -330,6 +367,42 @@ export const StaffTab: React.FC<StaffTabProps> = ({
             </select>
             <input type="date" className="date-input-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
             <input type="date" className="date-input-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          </div>
+          <div className="data-table-wrap" style={{ marginBottom: 16 }}>
+            <div style={{ padding: '10px 14px', fontWeight: 600, fontSize: 13, borderBottom: '1px solid var(--border)', background: '#f8fafc' }}>
+              Сводный расчёт ЗП (движок Splus: приоритет ставок, расходники, скидки, 10 доп. %)
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Сотрудник</th>
+                  <th className="num">Выработка</th>
+                  <th className="num">Ответств.</th>
+                  <th className="num">Оклад</th>
+                  <th className="num">Табель</th>
+                  <th className="num">Доп. % комп.</th>
+                  <th className="num">Итого ЗП</th>
+                </tr>
+              </thead>
+              <tbody>
+                {splusSalarySummary
+                  .filter((r) => filterStaffId === 'all' || r.staffId === filterStaffId)
+                  .map((r) => (
+                    <tr key={r.staffId}>
+                      <td>
+                        <strong>{r.staffName}</strong>
+                        <div className="td-muted" style={{ fontSize: 11 }}>{r.role}</div>
+                      </td>
+                      <td className="num mono">{formatMoney(r.outputPay)}</td>
+                      <td className="num mono">{formatMoney(r.responsiblePay)}</td>
+                      <td className="num mono">{formatMoney(r.baseSalaryPay)}</td>
+                      <td className="num mono">{formatMoney(r.timesheetPay)}</td>
+                      <td className="num mono">{formatMoney(r.extraCompanyPay)}</td>
+                      <td className="num mono font-medium">{formatMoney(r.totalPay)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
           </div>
           <div className="data-table-wrap">
             <table className="data-table">
@@ -785,131 +858,266 @@ export const StaffTab: React.FC<StaffTabProps> = ({
                 </div>
               )}
 
-              {empTab === 'salary' && (
-                <div>
-                  <div className="subtabs-bar compact-subtabs scrollable-subtabs">
-                    {SALARY_SUBTABS.map((st) => (
-                      <button
-                        key={st.id}
-                        type="button"
-                        className={
-                          'subtab-btn ' +
-                          ((editing.data.salaryScheme ?? 'percent') === st.id ? 'active' : '')
-                        }
-                        onClick={() =>
-                          setEditing({
-                            ...editing,
-                            data: { ...editing.data, salaryScheme: st.id },
-                          })
-                        }
-                      >
-                        {st.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="form-grid-3">
-                    <label className="field-label">
-                      Процент по умолчанию (%)
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={editing.data.defaultSalaryPercent}
-                        onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            data: {
-                              ...editing.data,
-                              defaultSalaryPercent: Number(e.target.value),
-                            },
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="field-label">
-                      Фикс. за операцию (₽)
-                      <input
-                        type="number"
-                        min={0}
-                        value={editing.data.fixedSalary ?? 0}
-                        onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            data: { ...editing.data, fixedSalary: Number(e.target.value) },
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="field-label">
-                      Ставка (₽/час)
-                      <input
-                        type="number"
-                        min={0}
-                        value={editing.data.hourlyRate ?? 0}
-                        onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            data: { ...editing.data, hourlyRate: Number(e.target.value) },
-                          })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label className="field-label">
-                    Месячный оклад (₽)
-                    <input
-                      type="number"
-                      min={0}
-                      value={editing.data.baseSalary ?? 0}
-                      onChange={(e) =>
-                        setEditing({
-                          ...editing,
-                          data: { ...editing.data, baseSalary: Number(e.target.value) },
-                        })
-                      }
-                    />
-                  </label>
-                </div>
-              )}
+              {empTab === 'salary' && (() => {
+                const activeScheme = editing.data.salaryScheme ?? 'percent';
+                const ep: StaffExtraPercents = editing.data.extraPercents ?? {};
+                const updateEp = (key: keyof StaffExtraPercents, val: number) =>
+                  setEditing({
+                    ...editing,
+                    data: {
+                      ...editing.data,
+                      extraPercents: { ...ep, [key]: Math.max(0, Math.min(100, val || 0)) },
+                    },
+                  });
+                const liveRow = splusSalarySummary.find((r) => r.staffId === editing.data.id);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', background: '#f8fafc', borderRadius: 8, border: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, fontWeight: 600 }}>Скопировать з/п из:</span>
+                        <select
+                          value={copyFromStaffId}
+                          onChange={(e) => setCopyFromStaffId(e.target.value)}
+                          style={{ maxWidth: 220 }}
+                        >
+                          <option value="">Выберите сотрудника...</option>
+                          {staff
+                            .filter((m) => !m.deleted && m.id !== editing.data.id)
+                            .map((m) => (
+                              <option key={m.id} value={m.id}>{m.name} ({m.role})</option>
+                            ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          disabled={!copyFromStaffId}
+                          onClick={() => {
+                            const src = staff.find((m) => m.id === copyFromStaffId);
+                            if (!src) return;
+                            setEditing({ ...editing, data: copySalarySettings(src, editing.data) });
+                          }}
+                        >
+                          Скопировать з/п
+                        </button>
+                      </div>
+                      {liveRow && (
+                        <span className="badge-soft tabular-nums">
+                          Текущий расчёт: <strong>{formatMoney(liveRow.totalPay)}</strong>
+                        </span>
+                      )}
+                    </div>
 
-              {empTab === 'reconcile' && (
-                <div>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Дата</th>
-                        <th>Документ / Событие</th>
-                        <th className="num">Начислено</th>
-                        <th className="num">Выплаты (реестр)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {allAccruals
-                        .filter((a) => a.staffId === editing.data.id)
-                        .map((a) => (
-                          <tr key={a.id}>
-                            <td className="mono">{formatRuDateTime(a.date)}</td>
-                            <td>{a.comment}</td>
-                            <td className="num mono">{formatMoney(a.amount)}</td>
-                            <td className="num mono">—</td>
+                    <div className="subtabs-bar compact-subtabs scrollable-subtabs">
+                      {SALARY_SUBTABS.map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          className={'subtab-btn ' + (activeScheme === st.id ? 'active' : '')}
+                          onClick={() =>
+                            setEditing({ ...editing, data: { ...editing.data, salaryScheme: st.id } })
+                          }
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {activeScheme === 'percent' && (
+                      <label className="field-label">
+                        Процент по умолчанию от услуг (%)
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={editing.data.defaultSalaryPercent}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              data: { ...editing.data, defaultSalaryPercent: Number(e.target.value) },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+
+                    {activeScheme === 'fixed' && (
+                      <label className="field-label">
+                        Фиксированная ставка за услугу (₽)
+                        <input
+                          type="number"
+                          min={0}
+                          value={editing.data.fixedSalary ?? 0}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              data: { ...editing.data, fixedSalary: Number(e.target.value) },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+
+                    {activeScheme === 'hourly' && (
+                      <label className="field-label">
+                        От выработки (₽/час × нормо-часы)
+                        <input
+                          type="number"
+                          min={0}
+                          value={editing.data.hourlyRate ?? 0}
+                          onChange={(e) =>
+                            setEditing({
+                              ...editing,
+                              data: { ...editing.data, hourlyRate: Number(e.target.value) },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+
+                    {activeScheme === 'base' && (
+                      <div className="form-grid-2">
+                        <label className="field-label">
+                          Оклад (₽/мес.)
+                          <input
+                            type="number"
+                            min={0}
+                            value={editing.data.baseSalary ?? 0}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, baseSalary: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field-label">
+                          День начисления (число месяца)
+                          <input
+                            type="number"
+                            min={1}
+                            max={31}
+                            value={editing.data.baseSalaryPayoutDay ?? 10}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, baseSalaryPayoutDay: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    {activeScheme === 'timesheet' && (
+                      <div className="form-grid-2">
+                        <label className="field-label">
+                          Дневная ставка по табелю (₽/день)
+                          <input
+                            type="number"
+                            min={0}
+                            value={editing.data.timesheetDayRate ?? 0}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, timesheetDayRate: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="field-label">
+                          Почасовая ставка по табелю (₽/час)
+                          <input
+                            type="number"
+                            min={0}
+                            value={editing.data.timesheetHourRate ?? 0}
+                            onChange={(e) =>
+                              setEditing({
+                                ...editing,
+                                data: { ...editing.data, timesheetHourRate: Number(e.target.value) },
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    {activeScheme === 'extra' && (
+                      <div className="form-grid-2">
+                        {(
+                          [
+                            ['totalRevenuePct', '% от общей выручки компании'],
+                            ['responsibleRevenuePct', '% от выручки ответственного'],
+                            ['totalServicesPct', '% от общей суммы услуг'],
+                            ['responsibleServicesPct', '% от суммы услуг ответственного'],
+                            ['totalGoodsRevenuePct', '% от выручки компании по товарам'],
+                            ['responsibleGoodsRevenuePct', '% от выручки по товарам ответственного'],
+                            ['totalGoodsProfitPct', '% от общей прибыли по товарам'],
+                            ['responsibleGoodsProfitPct', '% от прибыли по товарам ответственного'],
+                            ['totalGrossProfitPct', '% от общей валовой прибыли'],
+                            ['responsibleGrossProfitPct', '% от валовой прибыли ответственного'],
+                          ] as [keyof StaffExtraPercents, string][]
+                        ).map(([k, lbl]) => (
+                          <label key={k} className="field-label">
+                            {lbl}
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.5"
+                              value={ep[k] ?? 0}
+                              onChange={(e) => updateEp(k, Number(e.target.value))}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {empTab === 'reconcile' && (() => {
+                const entries = [
+                  ...allAccruals
+                    .filter((a) => a.staffId === editing.data.id)
+                    .map((a) => ({ date: a.date.slice(0, 10), doc: a.comment, debit: a.amount, credit: 0 })),
+                  ...salaryPayouts
+                    .filter((p) => p.staffId === editing.data.id)
+                    .map((p) => ({ date: p.docDate.slice(0, 10), doc: `${p.type} №${p.number} · ${p.comment}`, debit: 0, credit: p.amount })),
+                ];
+                const rec = calcReconciliation(entries);
+                return (
+                  <div>
+                    <div className="kpi-strip" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, marginBottom: 12 }}>
+                      <div className="mini-stat"><span className="td-muted">Сальдо нач.</span><strong className="tabular-nums">{formatMoney(rec.openingBalance)}</strong></div>
+                      <div className="mini-stat"><span className="td-muted">Начислено (Дебет)</span><strong className="tabular-nums">{formatMoney(rec.debitTurnover)}</strong></div>
+                      <div className="mini-stat"><span className="td-muted">Реестр выплат (Кредит)</span><strong className="tabular-nums">{formatMoney(rec.creditTurnover)}</strong></div>
+                      <div className="mini-stat"><span className="td-muted">Сальдо кон.</span><strong className="tabular-nums">{formatMoney(rec.closingBalance)}</strong></div>
+                    </div>
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Дата</th>
+                          <th>Документ / Событие</th>
+                          <th className="num">Дебет</th>
+                          <th className="num">Кредит</th>
+                          <th className="num">Сальдо</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rec.rows.map((r, i) => (
+                          <tr key={i}>
+                            <td className="mono">{r.date}</td>
+                            <td>{r.doc}</td>
+                            <td className="num mono">{r.debit > 0 ? formatMoney(r.debit) : '—'}</td>
+                            <td className="num mono">{r.credit > 0 ? formatMoney(r.credit) : '—'}</td>
+                            <td className="num mono font-medium">{formatMoney(r.runningBalance)}</td>
                           </tr>
                         ))}
-                      {salaryPayouts
-                        .filter((p) => p.staffId === editing.data.id)
-                        .map((p) => (
-                          <tr key={p.id}>
-                            <td className="mono">{p.docDate}</td>
-                            <td>
-                              {p.type} №{p.number} · {p.comment}
-                            </td>
-                            <td className="num mono">—</td>
-                            <td className="num mono">{formatMoney(p.amount)}</td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
             </div>
             <div className="modal-footer">
               <span />

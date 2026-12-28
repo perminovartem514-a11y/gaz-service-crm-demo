@@ -5724,3 +5724,8 @@ body,
     white-space: nowrap;
   }
 }
+
+/* Hide duplicate topbar nav when left sidebar is visible below 1480px */
+@media (max-width: 1480px) {
+  .topbar-nav { display: none !important; }
+}

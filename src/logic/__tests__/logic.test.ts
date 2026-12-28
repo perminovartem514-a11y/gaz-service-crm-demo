@@ -476,7 +476,7 @@ describe('Splus orders logic (14 statuses, filters, discounts, CSV, duplication,
     const res = parseAndValidateBackupJson(legacyJson);
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.state.schemaVersion).toBe(4);
+      expect(res.state.schemaVersion).toBe(5);
       expect(res.state.bookings[0].status).toBe('preliminary');
       expect(res.state.workOrders[0].status).toBe('completed_paid');
       expect(res.state.settings.statuses).toHaveLength(14);

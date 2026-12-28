@@ -172,7 +172,7 @@ describe('Splus 9 sections (no cash / no payment intake)', () => {
     const migrated = parseAndValidateBackupJson(JSON.stringify(state));
     expect(migrated.ok).toBe(true);
     if (migrated.ok) {
-      expect(migrated.state.schemaVersion).toBe(4);
+      expect(migrated.state.schemaVersion).toBe(5);
       expect((migrated.state.customerOrders ?? []).length).toBeGreaterThan(0);
       expect((migrated.state.transfers ?? []).length).toBeGreaterThan(0);
     }

@@ -1,22 +1,38 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AutoRecommendationRule,
+  CalendarSettings,
   ClientRecord,
   CrmSettings,
+  DayStepMinutes,
   DiscountCardItem,
+  MarkupRule,
+  PermissionLevel,
+  PermissionSection,
   PostItem,
+  PriceTypeItem,
+  RequiredDocType,
   RequiredFieldsSettings,
+  RoleId,
   StatusMeta,
+  buildDefaultRequiredFieldsMatrix,
+  buildDefaultRolePermissions,
+  buildDefaultSettings,
   makeId,
 } from '../types';
+import { REQUIRED_FIELD_LABELS, ROLE_LABELS, SECTION_LABELS } from '../logic/settings';
 
-type LeftSection =
+export type SettingsLeftSection =
   | 'requisites'
   | 'general'
   | 'orders'
+  | 'calendar'
   | 'warehouse'
   | 'staff'
   | 'integrations'
   | 'extra';
+
+type LeftSection = SettingsLeftSection;
 
 type OrdersSubTab =
   | 'vehicles'
@@ -29,6 +45,7 @@ type OrdersSubTab =
 
 interface OrderSettingsModalProps {
   open: boolean;
+  initialSection?: SettingsLeftSection;
   settings: CrmSettings;
   clients: ClientRecord[];
   onClose: () => void;
@@ -40,6 +57,7 @@ const LEFT_MENU: { id: LeftSection; label: string }[] = [
   { id: 'requisites', label: 'Реквизиты' },
   { id: 'general', label: 'Основные' },
   { id: 'orders', label: 'Заказ-наряды' },
+  { id: 'calendar', label: 'Календарь' },
   { id: 'warehouse', label: 'Склад' },
   { id: 'staff', label: 'Сотрудники' },
   { id: 'integrations', label: 'Интеграции' },
@@ -68,13 +86,32 @@ function computeSoftBg(hex: string): string {
 
 export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
   open,
+  initialSection,
   settings,
   clients,
   onClose,
   onUpdateSettings,
   onAddVehicleToFirstClient,
 }) => {
-  const [leftSection, setLeftSection] = useState<LeftSection>('orders');
+  const [leftSection, setLeftSection] = useState<LeftSection>(initialSection ?? 'general');
+  useEffect(() => {
+    if (open && initialSection) {
+      setLeftSection(initialSection);
+    }
+  }, [open, initialSection]);
+
+  // Extra state for Splus Global Settings
+  const [newCardProdPct, setNewCardProdPct] = useState('3');
+  const [reqDocType, setReqDocType] = useState<RequiredDocType>('workOrder');
+  const [newWarehouseName, setNewWarehouseName] = useState('');
+  const [newPriceTypeName, setNewPriceTypeName] = useState('');
+  const [newPriceTypeMarkup, setNewPriceTypeMarkup] = useState('25');
+  const [newMarkupFrom, setNewMarkupFrom] = useState('0');
+  const [newMarkupTo, setNewMarkupTo] = useState('5000');
+  const [newMarkupPct, setNewMarkupPct] = useState('40');
+  const [newRuleName, setNewRuleName] = useState('');
+  const [newRuleKm, setNewRuleKm] = useState('10000');
+  const [newRuleDays, setNewRuleDays] = useState('180');
   const [subTab, setSubTab] = useState<OrdersSubTab>('posts');
 
   // Posts CRUD state
@@ -532,10 +569,10 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
 
                   {subTab === 'discountCards' && (
                     <div>
-                      <form className="settings-inline-form" onSubmit={handleAddCard}>
+                      <form className="settings-inline-form" onSubmit={handleAddCard} style={{ flexWrap: 'wrap' }}>
                         <input
                           type="text"
-                          placeholder="Название карты (например, Партнёр 7%)"
+                          placeholder="Название карты (например, Партнёр 10%/5%)"
                           value={newCardName}
                           onChange={(e) => setNewCardName(e.target.value)}
                         />
@@ -543,22 +580,37 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                           type="number"
                           min={0}
                           max={100}
-                          style={{ maxWidth: 96 }}
-                          placeholder="%"
+                          style={{ maxWidth: 110 }}
+                          placeholder="% работы"
+                          title="Скидка на работы (%)"
                           value={newCardPct}
                           onChange={(e) => setNewCardPct(e.target.value)}
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          style={{ maxWidth: 110 }}
+                          placeholder="% товары"
+                          title="Скидка на товары (%)"
+                          value={newCardProdPct}
+                          onChange={(e) => setNewCardProdPct(e.target.value)}
                         />
                         <button type="submit" className="btn-accent">
                           + Добавить карту
                         </button>
                       </form>
                       <div className="settings-list">
-                        <div className="settings-list-head">Дисконтные карты</div>
+                        <div className="settings-list-head">
+                          Дисконтные карты (раздельные % на работы и товары — автоприменение в ЗН)
+                        </div>
                         {settings.discountCards.map((card) => (
                           <div key={card.id} className="settings-list-row">
                             <div>
                               <strong>{card.name}</strong>
-                              <span className="settings-row-sub"> · скидка {card.discountPct}%</span>
+                              <span className="settings-row-sub">
+                                {' '}· работы {card.serviceDiscountPct ?? card.discountPct}% · товары {card.productDiscountPct ?? card.discountPct}%
+                              </span>
                             </div>
                             <button
                               type="button"
@@ -580,33 +632,84 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                     </div>
                   )}
 
-                  {subTab === 'requiredFields' && (
-                    <div className="settings-list">
-                      <div className="settings-list-head">
-                        Поля, обязательные для заполнения при сохранении заказ-наряда
+                  {subTab === 'requiredFields' && (() => {
+                    const matrix = settings.requiredFieldsMatrix ?? buildDefaultRequiredFieldsMatrix();
+                    const docRules = matrix[reqDocType];
+                    const docFieldKeys: Record<RequiredDocType, string[]> = {
+                      workOrder: ['clientName', 'clientPhone', 'vehicleModel', 'vehiclePlate', 'postId', 'mileage', 'appealReason', 'responsible'],
+                      customerOrder: ['clientName', 'clientPhone', 'deliveryDate'],
+                      receipt: ['supplier', 'invoiceNumber', 'warehouse'],
+                    };
+                    const toggleMatrix = (scope: 'anyStatus' | 'completedStatus', field: string) => {
+                      const nextMatrix = {
+                        ...matrix,
+                        [reqDocType]: {
+                          ...docRules,
+                          [scope]: {
+                            ...docRules[scope],
+                            [field]: !docRules[scope][field],
+                          },
+                        },
+                      };
+                      const nextReqLegacy = { ...settings.requiredFields };
+                      if (reqDocType === 'workOrder' && scope === 'anyStatus' && field in nextReqLegacy) {
+                        nextReqLegacy[field as keyof RequiredFieldsSettings] = Boolean(nextMatrix.workOrder.anyStatus[field]);
+                      }
+                      update({ requiredFieldsMatrix: nextMatrix, requiredFields: nextReqLegacy });
+                    };
+                    return (
+                      <div>
+                        <div className="seg-control" style={{ marginBottom: 12 }}>
+                          {(
+                            [
+                              ['workOrder', 'Заказ-наряд'],
+                              ['customerOrder', 'Заказ клиента'],
+                              ['receipt', 'Поступление'],
+                            ] as [RequiredDocType, string][]
+                          ).map(([dt, lbl]) => (
+                            <button
+                              key={dt}
+                              type="button"
+                              className={reqDocType === dt ? 'seg-btn active' : 'seg-btn'}
+                              onClick={() => setReqDocType(dt)}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="settings-list">
+                          <div className="settings-list-head" style={{ display: 'grid', gridTemplateColumns: '1fr 120px 140px', gap: 8 }}>
+                            <span>Поле документа</span>
+                            <span style={{ textAlign: 'center' }}>Любой статус</span>
+                            <span style={{ textAlign: 'center' }}>Завершённый статус</span>
+                          </div>
+                          {docFieldKeys[reqDocType].map((field) => (
+                            <div
+                              key={field}
+                              className="settings-list-row"
+                              style={{ display: 'grid', gridTemplateColumns: '1fr 120px 140px', gap: 8, alignItems: 'center' }}
+                            >
+                              <span>{REQUIRED_FIELD_LABELS[field] ?? field}</span>
+                              <div style={{ textAlign: 'center' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(docRules.anyStatus[field])}
+                                  onChange={() => toggleMatrix('anyStatus', field)}
+                                />
+                              </div>
+                              <div style={{ textAlign: 'center' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(docRules.completedStatus[field])}
+                                  onChange={() => toggleMatrix('completedStatus', field)}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      {(
-                        [
-                          ['clientName', 'ФИО / название контрагента'],
-                          ['clientPhone', 'Телефон клиента'],
-                          ['vehicleModel', 'Марка и модель автомобиля'],
-                          ['vehiclePlate', 'Государственный номер'],
-                          ['postId', 'Пост обслуживания'],
-                          ['mileage', 'Пробег автомобиля'],
-                          ['appealReason', 'Причина обращения'],
-                        ] as [keyof RequiredFieldsSettings, string][]
-                      ).map(([key, label]) => (
-                        <label key={key} className="settings-list-row settings-toggle-row">
-                          <span>{label}</span>
-                          <input
-                            type="checkbox"
-                            checked={settings.requiredFields[key]}
-                            onChange={() => toggleRequired(key)}
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {subTab === 'vehicles' && (
                     <div>
@@ -679,47 +782,528 @@ export const OrderSettingsModal: React.FC<OrderSettingsModalProps> = ({
                 <div className="form-grid-2" style={{ marginTop: 12 }}>
                   <label className="form-field">
                     <span>Название организации</span>
-                    <input
-                      type="text"
-                      value={settings.companyName}
-                      onChange={(e) => update({ companyName: e.target.value })}
-                    />
+                    <input type="text" value={settings.companyName} onChange={(e) => update({ companyName: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>ИНН / КПП</span>
-                    <input
-                      type="text"
-                      value={settings.companyInn}
-                      onChange={(e) => update({ companyInn: e.target.value })}
-                    />
+                    <input type="text" value={settings.companyInn} onChange={(e) => update({ companyInn: e.target.value })} />
+                  </label>
+                  <label className="form-field">
+                    <span>ОГРН</span>
+                    <input type="text" value={settings.companyOgrn ?? ''} onChange={(e) => update({ companyOgrn: e.target.value })} />
+                  </label>
+                  <label className="form-field">
+                    <span>Руководитель</span>
+                    <input type="text" value={settings.companyDirector ?? ''} onChange={(e) => update({ companyDirector: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>Адрес</span>
-                    <input
-                      type="text"
-                      value={settings.companyAddress}
-                      onChange={(e) => update({ companyAddress: e.target.value })}
-                    />
+                    <input type="text" value={settings.companyAddress} onChange={(e) => update({ companyAddress: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>Телефон</span>
-                    <input
-                      type="text"
-                      value={settings.companyPhone}
-                      onChange={(e) => update({ companyPhone: e.target.value })}
-                    />
+                    <input type="text" value={settings.companyPhone} onChange={(e) => update({ companyPhone: e.target.value })} />
+                  </label>
+                  <label className="form-field">
+                    <span>Банк</span>
+                    <input type="text" value={settings.companyBank ?? ''} onChange={(e) => update({ companyBank: e.target.value })} />
+                  </label>
+                  <label className="form-field">
+                    <span>БИК / Расчётный счёт</span>
+                    <input type="text" value={settings.companyAccount ?? ''} onChange={(e) => update({ companyAccount: e.target.value })} />
                   </label>
                 </div>
               </div>
             )}
 
-            {leftSection !== 'orders' && leftSection !== 'requisites' && (
+            {leftSection === 'general' && (() => {
+              const def = buildDefaultSettings();
+              const rules = settings.autoRecommendationRules ?? def.autoRecommendationRules ?? [];
+              const addAutoRule = (e: React.FormEvent) => {
+                e.preventDefault();
+                if (!newRuleName.trim()) return;
+                const nextRule: AutoRecommendationRule = {
+                  id: makeId('ar'),
+                  name: newRuleName.trim(),
+                  intervalKm: Math.max(500, Number(newRuleKm) || 10000),
+                  intervalDays: Math.max(30, Number(newRuleDays) || 180),
+                  recType: 'service',
+                };
+                update({ autoRecommendationRules: [...rules, nextRule] });
+                setNewRuleName('');
+              };
+              return (
+                <div className="settings-panel" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <h3>Основные параметры работы (движок Splus)</h3>
+                  <div className="form-grid-2">
+                    <label className="form-field">
+                      <span>Стоимость нормо-часа (₽)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={50}
+                        value={settings.normHourRate ?? 2200}
+                        onChange={(e) => update({ normHourRate: Math.max(0, Number(e.target.value) || 0) })}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span>Способ расчёта себестоимости</span>
+                      <select value={settings.costMethod ?? 'FIFO'} onChange={() => update({ costMethod: 'FIFO' })}>
+                        <option value="FIFO">FIFO (по партиям поступления)</option>
+                      </select>
+                    </label>
+                    <label className="form-field">
+                      <span>Среднесуточный пробег (км/сутки)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={settings.avgDailyMileageKm ?? 120}
+                        onChange={(e) => update({ avgDailyMileageKm: Math.max(1, Number(e.target.value) || 120) })}
+                      />
+                    </label>
+                    <label className="form-field">
+                      <span>Режим расчёта авторекомендаций</span>
+                      <select
+                        value={settings.autoRecommendationMode ?? 'mileage_or_time'}
+                        onChange={(e) =>
+                          update({
+                            autoRecommendationMode: e.target.value as CrmSettings['autoRecommendationMode'],
+                          })
+                        }
+                      >
+                        <option value="mileage_or_time">По пробегу / времени (что наступит ранее)</option>
+                        <option value="mileage_only">Только по пробегу</option>
+                        <option value="time_only">Только по времени (дням)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="settings-list">
+                    <div className="settings-list-head">Переключатели расчёта цен, склада и зарплаты</div>
+                    {(
+                      [
+                        ['fixedServicePrice', 'Фиксированная стоимость услуг (если выкл. — нормо-часы × ставка нормо-часа)', settings.fixedServicePrice !== false],
+                        ['allowNegativeStock', 'Разрешить отрицательные остатки на складе при списании', Boolean(settings.allowNegativeStock)],
+                        ['searchAnalogues', 'Поиск аналогов запчастей на складах', settings.searchAnalogues !== false],
+                        ['includeConsumablesInOrderTotal', 'Учитывать расходные материалы в итоговой стоимости заказ-наряда', settings.includeConsumablesInOrderTotal !== false],
+                        ['deductConsumablesFromExecutorPay', 'Вычитать себестоимость расходников при расчёте ЗП исполнителей', Boolean(settings.deductConsumablesFromExecutorPay)],
+                        ['applyDiscountToOutputPay', 'Учитывать скидку при расчёте ЗП от выработки (%)', settings.applyDiscountToOutputPay !== false],
+                        ['applyDiscountToResponsiblePay', 'Учитывать скидку при расчёте ЗП ответственного (приёмщика)', settings.applyDiscountToResponsiblePay !== false],
+                        ['mileageControl', 'Контроль пробега в заказ-наряде', settings.mileageControl !== false],
+                      ] as [keyof CrmSettings, string, boolean][]
+                    ).map(([key, label, checked]) => (
+                      <label key={key} className="settings-list-row settings-toggle-row">
+                        <span>{label}</span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => update({ [key]: e.target.checked } as Partial<CrmSettings>)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="settings-list">
+                    <div className="settings-list-head">Правила авторекомендаций (по пробегу / дням)</div>
+                    <form className="settings-inline-form" onSubmit={addAutoRule} style={{ padding: '8px 12px', flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        placeholder="Название регламентной работы..."
+                        value={newRuleName}
+                        onChange={(e) => setNewRuleName(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        style={{ maxWidth: 110 }}
+                        placeholder="Интервал км"
+                        value={newRuleKm}
+                        onChange={(e) => setNewRuleKm(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        style={{ maxWidth: 100 }}
+                        placeholder="Дней"
+                        value={newRuleDays}
+                        onChange={(e) => setNewRuleDays(e.target.value)}
+                      />
+                      <button type="submit" className="btn-accent">+ Правило</button>
+                    </form>
+                    {rules.map((r) => (
+                      <div key={r.id} className="settings-list-row">
+                        <div>
+                          <strong>{r.name}</strong>
+                          <span className="settings-row-sub">
+                            {' '}· каждые {r.intervalKm.toLocaleString('ru-RU')} км или {r.intervalDays} дн.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="icon-action-btn danger"
+                          onClick={() => update({ autoRecommendationRules: rules.filter((x) => x.id !== r.id) })}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <label className="form-field">
+                    <span>Текст гарантии (выводится в печатных формах заказ-наряда и акта)</span>
+                    <textarea
+                      rows={4}
+                      value={settings.warrantyText ?? def.warrantyText ?? ''}
+                      onChange={(e) => update({ warrantyText: e.target.value })}
+                    />
+                  </label>
+                </div>
+              );
+            })()}
+
+            {leftSection === 'calendar' && (() => {
+              const cal: CalendarSettings = settings.calendarSettings ?? buildDefaultSettings().calendarSettings!;
+              const updateCal = (patch: Partial<CalendarSettings>) =>
+                update({ calendarSettings: { ...cal, ...patch } });
+              const togglePost = (postId: number) => {
+                const exists = cal.visiblePostIds.includes(postId);
+                const next = exists
+                  ? cal.visiblePostIds.filter((id) => id !== postId)
+                  : [...cal.visiblePostIds, postId];
+                if (next.length > 0) updateCal({ visiblePostIds: next });
+              };
+              return (
+                <div className="settings-panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <h3>Настройки календаря</h3>
+                  <div className="form-grid-2">
+                    <label className="form-field">
+                      <span>Часовой пояс</span>
+                      <select value={cal.timeZone} onChange={(e) => updateCal({ timeZone: e.target.value })}>
+                        <option value="Europe/Moscow">Europe/Moscow (UTC+3)</option>
+                        <option value="Europe/Samara">Europe/Samara (UTC+4)</option>
+                        <option value="Asia/Yekaterinburg">Asia/Yekaterinburg (UTC+5)</option>
+                      </select>
+                    </label>
+                    <label className="form-field">
+                      <span>Интервал сетки в режиме «День»</span>
+                      <select
+                        value={cal.dayStepMinutes}
+                        onChange={(e) => updateCal({ dayStepMinutes: Number(e.target.value) as DayStepMinutes })}
+                      >
+                        <option value={10}>10 минут</option>
+                        <option value={15}>15 минут</option>
+                        <option value={30}>30 минут</option>
+                        <option value={60}>1 час (60 минут)</option>
+                      </select>
+                    </label>
+                    <label className="form-field">
+                      <span>Будни — начало работы</span>
+                      <input type="time" value={cal.weekdayStart} onChange={(e) => updateCal({ weekdayStart: e.target.value })} />
+                    </label>
+                    <label className="form-field">
+                      <span>Будни — окончание работы</span>
+                      <input type="time" value={cal.weekdayEnd} onChange={(e) => updateCal({ weekdayEnd: e.target.value })} />
+                    </label>
+                    <label className="form-field">
+                      <span>Выходные — начало работы</span>
+                      <input type="time" value={cal.weekendStart} onChange={(e) => updateCal({ weekendStart: e.target.value })} />
+                    </label>
+                    <label className="form-field">
+                      <span>Выходные — окончание работы</span>
+                      <input type="time" value={cal.weekendEnd} onChange={(e) => updateCal({ weekendEnd: e.target.value })} />
+                    </label>
+                  </div>
+
+                  <label className="settings-list-row settings-toggle-row" style={{ border: '1px solid var(--border)', borderRadius: 8 }}>
+                    <span>Автоматически подставлять дату завершения заказ-наряда (+2 часа)</span>
+                    <input
+                      type="checkbox"
+                      checked={cal.autoFillEndDate}
+                      onChange={(e) => updateCal({ autoFillEndDate: e.target.checked })}
+                    />
+                  </label>
+
+                  <div className="settings-list">
+                    <div className="settings-list-head">Отображаемые посты в календаре (Неделя / День)</div>
+                    {settings.posts.map((p) => (
+                      <label key={p.id} className="settings-list-row settings-toggle-row">
+                        <span>
+                          <strong>{p.name}</strong> <span className="settings-row-sub">· {p.master}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={cal.visiblePostIds.includes(p.id)}
+                          onChange={() => togglePost(p.id)}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {leftSection === 'warehouse' && (() => {
+              const def = buildDefaultSettings();
+              const warehouses = settings.warehouses ?? def.warehouses ?? ['Основной склад'];
+              const priceTypes = settings.priceTypes ?? def.priceTypes ?? [];
+              const markupRules = settings.markupRules ?? def.markupRules ?? [];
+              return (
+                <div className="settings-panel" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <h3>Настройки склада: склады, типы цен и «Проценка»</h3>
+
+                  <div className="settings-list">
+                    <div className="settings-list-head">Склады организации</div>
+                    <form
+                      className="settings-inline-form"
+                      style={{ padding: '8px 12px' }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newWarehouseName.trim() || warehouses.includes(newWarehouseName.trim())) return;
+                        update({ warehouses: [...warehouses, newWarehouseName.trim()] });
+                        setNewWarehouseName('');
+                      }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="Новый склад..."
+                        value={newWarehouseName}
+                        onChange={(e) => setNewWarehouseName(e.target.value)}
+                      />
+                      <button type="submit" className="btn-accent">+ Склад</button>
+                    </form>
+                    {warehouses.map((w) => (
+                      <div key={w} className="settings-list-row">
+                        <span>{w}</span>
+                        {warehouses.length > 1 && (
+                          <button
+                            type="button"
+                            className="icon-action-btn danger"
+                            onClick={() => update({ warehouses: warehouses.filter((x) => x !== w) })}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="settings-list">
+                    <div className="settings-list-head">Типы цен (используются в договорах контрагентов и карточках товаров)</div>
+                    <form
+                      className="settings-inline-form"
+                      style={{ padding: '8px 12px' }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newPriceTypeName.trim()) return;
+                        const pt: PriceTypeItem = {
+                          id: makeId('pt'),
+                          name: newPriceTypeName.trim(),
+                          markupPct: Math.max(0, Number(newPriceTypeMarkup) || 0),
+                          isDefault: false,
+                        };
+                        update({ priceTypes: [...priceTypes, pt] });
+                        setNewPriceTypeName('');
+                      }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="Тип цены (например, Партнёрская)"
+                        value={newPriceTypeName}
+                        onChange={(e) => setNewPriceTypeName(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        style={{ maxWidth: 110 }}
+                        placeholder="Наценка %"
+                        value={newPriceTypeMarkup}
+                        onChange={(e) => setNewPriceTypeMarkup(e.target.value)}
+                      />
+                      <button type="submit" className="btn-accent">+ Тип цены</button>
+                    </form>
+                    {priceTypes.map((pt) => (
+                      <div key={pt.id} className="settings-list-row">
+                        <div>
+                          <strong>{pt.name}</strong>
+                          <span className="settings-row-sub">
+                            {' '}· наценка {pt.markupPct}% {pt.isDefault ? '· По умолчанию' : ''}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          {!pt.isDefault && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() =>
+                                update({
+                                  priceTypes: priceTypes.map((x) => ({ ...x, isDefault: x.id === pt.id })),
+                                })
+                              }
+                            >
+                              По умолч.
+                            </button>
+                          )}
+                          {priceTypes.length > 1 && (
+                            <button
+                              type="button"
+                              className="icon-action-btn danger"
+                              onClick={() => update({ priceTypes: priceTypes.filter((x) => x.id !== pt.id) })}
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="settings-list">
+                    <div className="settings-list-head">Правила наценки «Проценка» (по диапазонам закупочной цены)</div>
+                    <form
+                      className="settings-inline-form"
+                      style={{ padding: '8px 12px', flexWrap: 'wrap' }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const rule: MarkupRule = {
+                          id: makeId('mr'),
+                          priceFrom: Math.max(0, Number(newMarkupFrom) || 0),
+                          priceTo: Math.max(0, Number(newMarkupTo) || 0),
+                          markupPct: Math.max(0, Number(newMarkupPct) || 0),
+                        };
+                        update({ markupRules: [...markupRules, rule] });
+                      }}
+                    >
+                      <input
+                        type="number"
+                        style={{ maxWidth: 110 }}
+                        placeholder="Цена от"
+                        value={newMarkupFrom}
+                        onChange={(e) => setNewMarkupFrom(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        style={{ maxWidth: 110 }}
+                        placeholder="Цена до"
+                        value={newMarkupTo}
+                        onChange={(e) => setNewMarkupTo(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        style={{ maxWidth: 100 }}
+                        placeholder="Наценка %"
+                        value={newMarkupPct}
+                        onChange={(e) => setNewMarkupPct(e.target.value)}
+                      />
+                      <button type="submit" className="btn-accent">+ Диапазон</button>
+                    </form>
+                    {markupRules.map((mr) => (
+                      <div key={mr.id} className="settings-list-row">
+                        <span>
+                          От <strong>{mr.priceFrom.toLocaleString('ru-RU')} ₽</strong> до{' '}
+                          <strong>{mr.priceTo >= 9000000 ? '∞' : `${mr.priceTo.toLocaleString('ru-RU')} ₽`}</strong> → наценка{' '}
+                          <strong>+{mr.markupPct}%</strong>
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-action-btn danger"
+                          onClick={() => update({ markupRules: markupRules.filter((x) => x.id !== mr.id) })}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {leftSection === 'staff' && (() => {
+              const perms = settings.rolePermissions ?? buildDefaultRolePermissions();
+              const roles: RoleId[] = ['admin', 'advisor', 'mechanic', 'storekeeper'];
+              const sections: PermissionSection[] = [
+                'calendar',
+                'orders',
+                'sales',
+                'warehouse',
+                'services',
+                'clients',
+                'staff',
+                'tasks',
+                'reports',
+                'settings',
+              ];
+              const cyclePerm = (role: RoleId, sec: PermissionSection) => {
+                const cur = perms[role][sec];
+                const next: PermissionLevel = cur === 'full' ? 'read' : cur === 'read' ? 'none' : 'full';
+                update({
+                  rolePermissions: {
+                    ...perms,
+                    [role]: { ...perms[role], [sec]: next },
+                  },
+                });
+              };
+              const permBadge = (lvl: PermissionLevel) =>
+                lvl === 'full'
+                  ? { label: 'Полный', bg: '#dcfce7', color: '#166534' }
+                  : lvl === 'read'
+                  ? { label: 'Чтение', bg: '#e0f2fe', color: '#075985' }
+                  : { label: 'Нет', bg: '#f1f5f9', color: '#64748b' };
+              return (
+                <div className="settings-panel">
+                  <h3>Матрица прав доступа по ролям</h3>
+                  <p className="td-muted" style={{ margin: '6px 0 12px' }}>
+                    Нажмите на ячейку, чтобы переключить доступ (Полный → Чтение → Нет). В шапке CRM можно переключить активную роль для предпросмотра прав.
+                  </p>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Раздел CRM</th>
+                          {roles.map((r) => (
+                            <th key={r} style={{ textAlign: 'center' }}>{ROLE_LABELS[r]}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sections.map((sec) => (
+                          <tr key={sec}>
+                            <td><strong>{SECTION_LABELS[sec]}</strong></td>
+                            {roles.map((r) => {
+                              const b = permBadge(perms[r][sec]);
+                              return (
+                                <td key={r} style={{ textAlign: 'center' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => cyclePerm(r, sec)}
+                                    style={{
+                                      border: 'none',
+                                      borderRadius: 6,
+                                      padding: '4px 10px',
+                                      fontSize: 12,
+                                      fontWeight: 600,
+                                      background: b.bg,
+                                      color: b.color,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    {b.label}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {(leftSection === 'integrations' || leftSection === 'extra') && (
               <div className="settings-panel">
                 <h3>{LEFT_MENU.find((m) => m.id === leftSection)?.label}</h3>
                 <p className="td-muted" style={{ marginTop: 8 }}>
-                  В демо-версии здесь отображаются базовые параметры сервиса. Все рабочие справочники
-                  заказ-нарядов (посты, 14 статусов, реклама, сложность, дисконтные карты, обязательные
-                  поля и автомобили) доступны в разделе «Заказ-наряды» слева.
+                  {leftSection === 'integrations'
+                    ? 'Внешние подключения (каталоги по VIN, базы нормо-часов, мессенджеры и телефония) подключаются после запуска серверной версии. В демо работают встроенный справочник ГАЗ, импорт УПД XML и шаблоны печати.'
+                    : 'Печатные шаблоны документов (Заказ-наряд, Акт приемки, ТОРГ-12, УПД, Акт выполненных работ, Счёт) используют реквизиты и текст гарантии из разделов «Реквизиты» и «Основные».'}
                 </p>
               </div>
             )}

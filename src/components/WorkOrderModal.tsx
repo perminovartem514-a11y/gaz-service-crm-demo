@@ -9,6 +9,7 @@ import {
   WarehouseItem,
   WorkOrder,
   WorkOrderProductLine,
+  RecommendationStatus,
   WorkOrderRecommendation,
   WorkOrderServiceLine,
   WorkOrderTask,
@@ -18,7 +19,14 @@ import {
 } from '../types';
 import { calcLineTotal, calcWorkOrderTotals, roundMoney } from '../logic/math';
 import { addServiceWithLinks } from '../logic/linking';
-import { validateWorkOrderRequired } from '../logic/orders';
+import {
+  calcAutoRecommendations,
+  getDiscountCardRates,
+  resolveContractorPriceType,
+  resolveItemPriceByType,
+  resolveServicePrice,
+  validateDocumentRequiredFields,
+} from '../logic/settings';
 import { PRINT_FORMS, PrintFormType, PrintPreviewModal } from './PrintPreviewModal';
 
 type ModalTab = 'client' | 'services' | 'products' | 'recommendations' | 'tasks';
@@ -30,6 +38,7 @@ interface WorkOrderModalProps {
   services: ServiceItem[];
   clients: ClientRecord[];
   staff: StaffMember[];
+  allWorkOrders?: WorkOrder[];
   settings: CrmSettings;
   onClose: () => void;
   onSave: (order: WorkOrder) => void;
@@ -44,6 +53,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
   services,
   clients,
   staff,
+  allWorkOrders = [],
   settings,
   onClose,
   onSave,
@@ -71,6 +81,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
   // Services / Products search
   const [svcSearch, setSvcSearch] = useState('');
+  const [bulkExecutorId, setBulkExecutorId] = useState('');
   const [prodSearch, setProdSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -171,21 +182,38 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
       vehicleYear: v?.year ?? draft.vehicleYear,
       vehicleBody: v?.body ?? draft.vehicleBody,
       mileage: v?.mileage ?? draft.mileage,
+      priceTypeId: resolveContractorPriceType(c, 'sale', settings),
+      ...(() => {
+        if (!c.discountCardId) return {};
+        const dc = getDiscountCardRates(c.discountCardId, settings);
+        if (!dc.card) return {};
+        setShowSvcDiscount(dc.servicePct > 0);
+        setShowProdDiscount(dc.productPct > 0);
+        return {
+          discountCard: dc.card.name,
+          serviceDiscountType: 'pct' as const,
+          serviceDiscountValue: dc.servicePct,
+          serviceDiscountPct: dc.servicePct,
+          productDiscountType: 'pct' as const,
+          productDiscountValue: dc.productPct,
+          productDiscountPct: dc.productPct,
+        };
+      })(),
     });
     setClientDropdownOpen(false);
   };
 
   const handleDiscountCardChange = (cardName: string) => {
-    const found = settings.discountCards.find((c) => c.name === cardName);
-    if (found) {
+    const { card, servicePct, productPct } = getDiscountCardRates(cardName, settings);
+    if (card) {
       updateDraft({
-        discountCard: cardName,
+        discountCard: card.name,
         serviceDiscountType: 'pct',
-        serviceDiscountValue: found.discountPct,
-        serviceDiscountPct: found.discountPct,
+        serviceDiscountValue: servicePct,
+        serviceDiscountPct: servicePct,
         productDiscountType: 'pct',
-        productDiscountValue: found.discountPct,
-        productDiscountPct: found.discountPct,
+        productDiscountValue: productPct,
+        productDiscountPct: productPct,
       });
       setShowSvcDiscount(true);
       setShowProdDiscount(true);
@@ -199,15 +227,19 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
     const post = settings.posts.find((p) => p.id === draft.postId);
     const defaultExec =
       staff.find((st) => st.name === post?.master) ?? staff[0];
+    const resolvedPrice = resolveServicePrice(svc, draft.complexity, settings);
+    const svcWithPrice = { ...svc, price: resolvedPrice };
     const res = addServiceWithLinks(
       draft,
-      svc,
+      svcWithPrice,
       services,
       warehouse,
       defaultExec ?? { id: '', name: '', role: '', phone: '', defaultSalaryPercent: 35 }
     );
     updateDraft({
-      services: res.order.services,
+      services: res.order.services.map((s) =>
+        s.serviceId === svc.id ? { ...s, normHours: svc.normHours } : s
+      ),
       products: res.order.products.map((p) => ({ ...p, stockGroup: p.stockGroup ?? 'warehouse' })),
     });
     setSvcSearch('');
@@ -249,7 +281,8 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
       warehouse: w.warehouse,
       unit: w.unit,
       qty: 1,
-      price: w.salePrice,
+      price: resolveItemPriceByType(w, draft.priceTypeId, settings),
+      priceTypeId: draft.priceTypeId,
       purchasePrice: w.purchasePrice,
       discountPct: 0,
       source: 'manual',
@@ -343,7 +376,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
 
   /* --- Save handler --- */
   const handleSave = () => {
-    const errs = validateWorkOrderRequired(draft, settings.requiredFields);
+    const errs = validateDocumentRequiredFields('workOrder', draft as unknown as Record<string, unknown>, draft.status, settings);
     if (errs.length > 0) {
       setValidationErrors(errs);
       setActiveTab('client');
@@ -448,6 +481,26 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
             </div>
 
             <div className="wo-splus-header-right">
+              {/* Per-entry calendar color picker (Splus) */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Цвет записи в календаре">
+                <input
+                  type="color"
+                  aria-label="Цвет записи в календаре"
+                  value={draft.color || '#2563eb'}
+                  onChange={(e) => updateDraft({ color: e.target.value })}
+                  style={{ width: 26, height: 26, padding: 0, border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', background: 'transparent' }}
+                />
+                {draft.color && (
+                  <button
+                    type="button"
+                    className="btn-ghost-sm"
+                    style={{ fontSize: 11, padding: '2px 5px' }}
+                    onClick={() => updateDraft({ color: undefined })}
+                  >
+                    Сброс
+                  </button>
+                )}
+              </div>
               {/* Responsible multi-select */}
               <div className="orders-dropdown-wrap" ref={respRef}>
                 <button
@@ -1000,6 +1053,39 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                   >
                     + Быстрая услуга
                   </button>
+                  {draft.services.length > 0 && (
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <select
+                        className="orders-filter-select"
+                        style={{ minWidth: 165 }}
+                        value={bulkExecutorId}
+                        onChange={(e) => setBulkExecutorId(e.target.value)}
+                      >
+                        <option value="">Исполнитель для всех...</option>
+                        {staff.filter((m) => !m.deleted).map((m) => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        disabled={!bulkExecutorId}
+                        onClick={() => {
+                          const exec = staff.find((m) => m.id === bulkExecutorId);
+                          if (!exec) return;
+                          updateDraft({
+                            services: draft.services.map((s) => ({
+                              ...s,
+                              executorId: exec.id,
+                              executorName: exec.name,
+                            })),
+                          });
+                        }}
+                      >
+                        Применить ко всем работам
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="wo-lines-table-wrap">
@@ -1024,6 +1110,35 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               value={s.name}
                               onChange={(e) => updateServiceLine(s.id, { name: e.target.value })}
                             />
+                            <div style={{ marginTop: 4 }}>
+                              <button
+                                type="button"
+                                className="btn-ghost-sm"
+                                style={{ fontSize: 11, padding: '1px 6px' }}
+                                onClick={() => {
+                                  const cons = warehouse.find((w) => !w.deleted && w.type === 'consumable') ?? warehouse.find((w) => !w.deleted);
+                                  if (!cons) return;
+                                  const line: WorkOrderProductLine = {
+                                    id: makeId('wop'),
+                                    itemId: cons.id,
+                                    name: cons.name,
+                                    oem: cons.oem,
+                                    warehouse: cons.warehouse,
+                                    unit: cons.unit,
+                                    qty: 1,
+                                    price: settings.includeConsumablesInOrderTotal === false ? 0 : cons.salePrice,
+                                    purchasePrice: cons.purchasePrice,
+                                    discountPct: 0,
+                                    source: 'consumable',
+                                    sourceLabel: s.name,
+                                    stockGroup: 'warehouse',
+                                  };
+                                  updateDraft({ products: [...draft.products, line] });
+                                }}
+                              >
+                                + Расходник
+                              </button>
+                            </div>
                           </td>
                           <td>
                             <select
@@ -1191,7 +1306,22 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                               onChange={(e) => updateProductLine(p.id, { oem: e.target.value })}
                             />
                           </td>
-                          <td className="td-muted">{p.warehouse || 'Основной склад'}</td>
+                          <td>
+                            <select
+                              className="wo-cell-input"
+                              value={p.warehouse || 'Основной склад'}
+                              onChange={(e) => updateProductLine(p.id, { warehouse: e.target.value })}
+                            >
+                              {Array.from(
+                                new Set([
+                                  ...(settings.warehouses ?? ['Основной склад', 'Склад расходников', 'Моторный участок']),
+                                  p.warehouse || 'Основной склад',
+                                ])
+                              ).map((wh) => (
+                                <option key={wh} value={wh}>{wh}</option>
+                              ))}
+                            </select>
+                          </td>
                           <td>
                             <input
                               type="number"
@@ -1336,134 +1466,259 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
             )}
 
             {/* TAB 4: РЕКОМЕНДАЦИИ */}
-            {activeTab === 'recommendations' && (
-              <div className="wo-tab-content">
-                <div className="wo-tab-toolbar">
-                  <div className="wo-prod-quick-btns">
-                    <button
-                      type="button"
-                      className="btn-accent"
-                      onClick={() => handleAddRecommendation('product')}
-                    >
-                      + Товар
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => handleAddRecommendation('service')}
-                    >
-                      + Услуга
-                    </button>
-                  </div>
-                </div>
-
-                <div className="wo-lines-table-wrap">
-                  <table className="wo-lines-table">
-                    <thead>
-                      <tr>
-                        <th style={{ minWidth: 230 }}>Наименование</th>
-                        <th style={{ width: 120 }}>Сторона</th>
-                        <th style={{ width: 115 }}>Тип</th>
-                        <th style={{ width: 120 }}>Срочность</th>
-                        <th style={{ width: 110 }}>Цена (₽)</th>
-                        <th style={{ width: 42 }} />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {draft.recommendations.map((r) => (
-                        <tr key={r.id}>
-                          <td>
-                            <input
-                              type="text"
-                              className="wo-cell-input"
-                              value={r.text}
-                              onChange={(e) => updateRecommendation(r.id, { text: e.target.value })}
-                            />
-                          </td>
-                          <td>
-                            <select
-                              className="wo-cell-input"
-                              value={r.side ?? ''}
-                              onChange={(e) =>
-                                updateRecommendation(r.id, {
-                                  side: e.target.value as '' | 'left' | 'right',
-                                })
-                              }
-                            >
-                              <option value="">—</option>
-                              <option value="left">Слева</option>
-                              <option value="right">Справа</option>
-                            </select>
-                          </td>
-                          <td>
-                            <select
-                              className="wo-cell-input"
-                              value={r.recType ?? 'service'}
-                              onChange={(e) =>
-                                updateRecommendation(r.id, {
-                                  recType: e.target.value as 'product' | 'service',
-                                })
-                              }
-                            >
-                              <option value="service">Услуга</option>
-                              <option value="product">Товар</option>
-                            </select>
-                          </td>
-                          <td>
-                            <select
-                              className="wo-cell-input"
-                              value={r.urgency ?? 'Средняя'}
-                              onChange={(e) =>
-                                updateRecommendation(r.id, {
-                                  urgency: e.target.value as 'Низкая' | 'Средняя' | 'Срочно',
-                                })
-                              }
-                            >
-                              <option value="Низкая">Низкая</option>
-                              <option value="Средняя">Средняя</option>
-                              <option value="Срочно">Срочно</option>
-                            </select>
-                          </td>
-                          <td>
-                            <input
-                              type="number"
-                              min="0"
-                              className="wo-cell-input td-num"
-                              value={r.price ?? 0}
-                              onChange={(e) =>
-                                updateRecommendation(r.id, {
-                                  price: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                            />
-                          </td>
-                          <td>
+            {activeTab === 'recommendations' && (() => {
+              const autoRecs = calcAutoRecommendations(
+                draft.mileage || 0,
+                draft.vehiclePlate || '',
+                allWorkOrders.filter((w) => w.id !== draft.id),
+                settings,
+                new Date().toISOString().slice(0, 10)
+              );
+              const convertRecToOrder = (r: WorkOrderRecommendation) => {
+                if ((r.recType ?? 'service') === 'product') {
+                  const foundItem = warehouse.find(
+                    (w) => !w.deleted && w.name.toLowerCase().includes(r.text.toLowerCase().slice(0, 10))
+                  );
+                  const line: WorkOrderProductLine = {
+                    id: makeId('wop'),
+                    itemId: foundItem?.id ?? '',
+                    name: r.text || 'Рекомендованная запчасть',
+                    oem: foundItem?.oem ?? '',
+                    warehouse: foundItem?.warehouse ?? 'Основной склад',
+                    unit: foundItem?.unit ?? 'шт',
+                    qty: r.qty ?? 1,
+                    price: r.price && r.price > 0 ? r.price : (foundItem ? resolveItemPriceByType(foundItem, draft.priceTypeId, settings) : 0),
+                    purchasePrice: foundItem?.purchasePrice ?? 0,
+                    discountPct: 0,
+                    source: 'manual',
+                    stockGroup: 'warehouse',
+                  };
+                  updateDraft({
+                    products: [...draft.products, line],
+                    recommendations: draft.recommendations.map((x) =>
+                      x.id === r.id ? { ...x, status: 'converted', done: true } : x
+                    ),
+                  });
+                } else {
+                  const post = settings.posts.find((p) => p.id === draft.postId);
+                  const defaultExec = staff.find((st) => st.name === post?.master) ?? staff[0];
+                  const line: WorkOrderServiceLine = {
+                    id: makeId('wos'),
+                    name: r.text || 'Рекомендованная работа',
+                    executorId: defaultExec?.id ?? '',
+                    executorName: defaultExec?.name ?? '',
+                    qty: r.qty ?? 1,
+                    price: r.price ?? 0,
+                    discountPct: 0,
+                    salaryType: 'percent',
+                    salaryValue: defaultExec?.defaultSalaryPercent ?? 35,
+                  };
+                  updateDraft({
+                    services: [...draft.services, line],
+                    recommendations: draft.recommendations.map((x) =>
+                      x.id === r.id ? { ...x, status: 'converted', done: true } : x
+                    ),
+                  });
+                }
+              };
+              return (
+                <div className="wo-tab-content">
+                  {autoRecs.length > 0 && (
+                    <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fefce8', border: '1px solid #fde047', marginBottom: 12 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13, color: '#854d0e', marginBottom: 6 }}>
+                        Авторекомендации Splus по пробегу / времени ({autoRecs.length})
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {autoRecs.map((ar) => (
+                          <div key={ar.ruleId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                            <span>
+                              <strong>{ar.name}</strong> — <span style={{ color: '#713f12' }}>{ar.reason}</span>
+                            </span>
                             <button
                               type="button"
-                              className="icon-action-btn danger"
+                              className="btn-secondary btn-sm"
                               onClick={() =>
                                 updateDraft({
-                                  recommendations: draft.recommendations.filter((x) => x.id !== r.id),
+                                  recommendations: [
+                                    ...draft.recommendations,
+                                    {
+                                      id: makeId('rec'),
+                                      text: ar.name,
+                                      remindClient: true,
+                                      done: false,
+                                      status: 'planned',
+                                      recType: ar.recType,
+                                      urgency: ar.urgency,
+                                      price: ar.estimatedPrice,
+                                    },
+                                  ],
                                 })
                               }
                             >
-                              ✕
+                              + В рекомендации
                             </button>
-                          </td>
-                        </tr>
-                      ))}
-                      {draft.recommendations.length === 0 && (
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="wo-tab-toolbar">
+                    <div className="wo-prod-quick-btns">
+                      <button
+                        type="button"
+                        className="btn-accent"
+                        onClick={() => handleAddRecommendation('product')}
+                      >
+                        + Товар
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => handleAddRecommendation('service')}
+                      >
+                        + Услуга
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="wo-lines-table-wrap">
+                    <table className="wo-lines-table">
+                      <thead>
                         <tr>
-                          <td colSpan={6} className="empty-row">
-                            Нет данных — добавьте рекомендованный товар или услугу
-                          </td>
+                          <th style={{ minWidth: 200 }}>Наименование</th>
+                          <th style={{ width: 95 }}>Сторона</th>
+                          <th style={{ width: 95 }}>Тип</th>
+                          <th style={{ width: 105 }}>Срочность</th>
+                          <th style={{ width: 125 }}>Статус</th>
+                          <th style={{ width: 95 }}>Цена (₽)</th>
+                          <th style={{ width: 135 }}>Действие</th>
+                          <th style={{ width: 38 }} />
                         </tr>
-                      )}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {draft.recommendations.map((r) => (
+                          <tr key={r.id}>
+                            <td>
+                              <input
+                                type="text"
+                                className="wo-cell-input"
+                                value={r.text}
+                                onChange={(e) => updateRecommendation(r.id, { text: e.target.value })}
+                              />
+                            </td>
+                            <td>
+                              <select
+                                className="wo-cell-input"
+                                value={r.side ?? ''}
+                                onChange={(e) =>
+                                  updateRecommendation(r.id, {
+                                    side: e.target.value as '' | 'left' | 'right',
+                                  })
+                                }
+                              >
+                                <option value="">—</option>
+                                <option value="left">Слева</option>
+                                <option value="right">Справа</option>
+                              </select>
+                            </td>
+                            <td>
+                              <select
+                                className="wo-cell-input"
+                                value={r.recType ?? 'service'}
+                                onChange={(e) =>
+                                  updateRecommendation(r.id, {
+                                    recType: e.target.value as 'product' | 'service',
+                                  })
+                                }
+                              >
+                                <option value="service">Услуга</option>
+                                <option value="product">Товар</option>
+                              </select>
+                            </td>
+                            <td>
+                              <select
+                                className="wo-cell-input"
+                                value={r.urgency ?? 'Средняя'}
+                                onChange={(e) =>
+                                  updateRecommendation(r.id, {
+                                    urgency: e.target.value as 'Низкая' | 'Средняя' | 'Срочно',
+                                  })
+                                }
+                              >
+                                <option value="Низкая">Низкая</option>
+                                <option value="Средняя">Средняя</option>
+                                <option value="Срочно">Срочно</option>
+                              </select>
+                            </td>
+                            <td>
+                              <select
+                                className="wo-cell-input"
+                                value={r.status ?? (r.done ? 'converted' : 'new')}
+                                onChange={(e) =>
+                                  updateRecommendation(r.id, {
+                                    status: e.target.value as RecommendationStatus,
+                                    done: e.target.value === 'converted',
+                                  })
+                                }
+                              >
+                                <option value="new">Новая</option>
+                                <option value="planned">Запланирована</option>
+                                <option value="converted">В заказ-наряде</option>
+                                <option value="declined">Отклонена</option>
+                              </select>
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="0"
+                                className="wo-cell-input td-num"
+                                value={r.price ?? 0}
+                                onChange={(e) =>
+                                  updateRecommendation(r.id, {
+                                    price: Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                              />
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                disabled={r.status === 'converted'}
+                                onClick={() => convertRecToOrder(r)}
+                              >
+                                {r.status === 'converted' ? 'Перенесено' : 'В заказ-наряд'}
+                              </button>
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="icon-action-btn danger"
+                                onClick={() =>
+                                  updateDraft({
+                                    recommendations: draft.recommendations.filter((x) => x.id !== r.id),
+                                  })
+                                }
+                              >
+                                ✕
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {draft.recommendations.length === 0 && (
+                          <tr>
+                            <td colSpan={8} className="empty-row">
+                              Нет данных — добавьте рекомендованный товар или услугу
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* TAB 5: ЗАДАЧИ */}
             {activeTab === 'tasks' && (

@@ -4,6 +4,8 @@ import {
   StockReceipt,
   StockTransfer,
   SupplierOrder,
+  CrmSettings,
+  StockLot,
   WarehouseItem,
   WorkOrder,
   formatMoney,
@@ -13,6 +15,7 @@ import {
 import { calcAdjustmentLine, getStockStatus } from '../logic/inventory';
 import { calcRequiredOrders } from '../logic/reports';
 import { WarehouseItemModal } from './WarehouseItemModal';
+import { DEMO_UPD_XML, UpdParsedLine, parseUpdXml } from '../logic/inventory';
 
 type WhSubTab =
   | 'goods'
@@ -31,6 +34,8 @@ interface WarehouseTabProps {
   adjustments: StockAdjustment[];
   transfers: StockTransfer[];
   supplierOrders: SupplierOrder[];
+  stockLots?: StockLot[];
+  settings?: CrmSettings;
   categories: string[];
   onAddCategory: (name: string) => void;
   onSaveItem: (item: WarehouseItem, isNew: boolean) => void;
@@ -44,6 +49,8 @@ interface WarehouseTabProps {
     supplier: string;
     invoiceNumber: string;
     invoiceDate: string;
+    warehouse?: string;
+    withVat?: boolean;
     comment: string;
   }) => void;
   onAddMultiAdjustment: (input: {
@@ -137,6 +144,8 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   adjustments,
   transfers,
   supplierOrders,
+  stockLots = [],
+  settings,
   categories,
   onAddCategory,
   onSaveItem,
@@ -182,6 +191,38 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
   const [rcptInvNum, setRcptInvNum] = useState('');
   const [rcptInvDate, setRcptInvDate] = useState(new Date().toISOString().slice(0, 10));
   const [rcptComment, setRcptComment] = useState('');
+  const [rcptWarehouse, setRcptWarehouse] = useState('Основной склад');
+  const [rcptWithVat, setRcptWithVat] = useState(true);
+  const [updLines, setUpdLines] = useState<(UpdParsedLine & { matchedItemId: string; warehouse: string })[]>([]);
+  const [updMessage, setUpdMessage] = useState<string | null>(null);
+
+  const handleLoadUpdXmlText = (xmlText: string) => {
+    try {
+      const doc = parseUpdXml(xmlText);
+      setRcptInvNum(doc.invoiceNumber);
+      setRcptInvDate(doc.invoiceDate);
+      setRcptSupplier(doc.supplierName);
+      setRcptWithVat(doc.withVat);
+      const mapped = doc.lines.map((l) => {
+        const byOem = l.oem
+          ? activeItems.find((w) => w.oem.trim().toLowerCase() === l.oem.trim().toLowerCase())
+          : undefined;
+        const byName = activeItems.find((w) =>
+          w.name.toLowerCase().includes(l.name.toLowerCase().slice(0, 14))
+        );
+        const matched = byOem ?? byName ?? activeItems[0];
+        return {
+          ...l,
+          matchedItemId: matched?.id ?? '',
+          warehouse: matched?.warehouse ?? rcptWarehouse,
+        };
+      });
+      setUpdLines(mapped);
+      setUpdMessage(`Загружен УПД №${doc.invoiceNumber} от ${doc.invoiceDate} (${doc.supplierName}): ${mapped.length} поз.`);
+    } catch (err) {
+      setUpdMessage(err instanceof Error ? err.message : 'Ошибка разбора УПД XML.');
+    }
+  };
 
   // Multi-line Splus Adjustment modal
   const [adjModalOpen, setAdjModalOpen] = useState(false);
@@ -1020,29 +1061,52 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
               </button>
             </div>
             <div className="modal-body">
-              <label className="field-label">
-                Товар
-                <select value={rcptItemId} onChange={(e) => setRcptItemId(e.target.value)}>
-                  {activeItems.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} ({w.oem}) — {w.warehouse}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="form-grid-2">
-                <label className="field-label">
-                  Количество
-                  <input type="number" min={1} value={rcptQty} onChange={(e) => setRcptQty(e.target.value)} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: '10px 12px', background: '#f8fafc', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 12 }}>
+                <label className="btn-outline btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                  + Загрузить из УПД XML
+                  <input
+                    type="file"
+                    accept=".xml,text/xml,application/xml"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => handleLoadUpdXmlText(String(reader.result || ''));
+                      reader.readAsText(file, 'utf-8');
+                    }}
+                  />
                 </label>
-                <label className="field-label">
-                  Цена закупки (₽)
-                  <input type="number" min={0} value={rcptPrice} placeholder="Текущая" onChange={(e) => setRcptPrice(e.target.value)} />
-                </label>
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => handleLoadUpdXmlText(DEMO_UPD_XML)}
+                >
+                  Загрузить демо-УПД XML
+                </button>
+                {updLines.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-ghost-sm"
+                    onClick={() => {
+                      setUpdLines([]);
+                      setUpdMessage(null);
+                    }}
+                  >
+                    Сбросить УПД
+                  </button>
+                )}
               </div>
+
+              {updMessage && (
+                <div style={{ padding: '8px 12px', borderRadius: 8, background: '#eff6ff', color: '#1e40af', fontSize: 13, marginBottom: 12 }}>
+                  {updMessage}
+                </div>
+              )}
+
               <div className="form-grid-2">
                 <label className="field-label">
-                  № накладной
+                  № накладной / УПД
                   <input type="text" value={rcptInvNum} placeholder="НК-2026/15" onChange={(e) => setRcptInvNum(e.target.value)} />
                 </label>
                 <label className="field-label">
@@ -1050,10 +1114,103 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                   <input type="date" value={rcptInvDate} onChange={(e) => setRcptInvDate(e.target.value)} />
                 </label>
               </div>
-              <label className="field-label">
-                Поставщик
-                <input type="text" value={rcptSupplier} onChange={(e) => setRcptSupplier(e.target.value)} />
-              </label>
+              <div className="form-grid-2">
+                <label className="field-label">
+                  Поставщик
+                  <input type="text" value={rcptSupplier} onChange={(e) => setRcptSupplier(e.target.value)} />
+                </label>
+                <label className="checkbox-inline-field" style={{ alignSelf: 'end', paddingBottom: 8 }}>
+                  <input type="checkbox" checked={rcptWithVat} onChange={(e) => setRcptWithVat(e.target.checked)} />
+                  <span>Включая НДС (20%)</span>
+                </label>
+              </div>
+
+              {updLines.length > 0 ? (
+                <div style={{ marginTop: 8, overflowX: 'auto' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Позиция из УПД → Товар склада</th>
+                        <th>Склад</th>
+                        <th style={{ textAlign: 'right' }}>Кол-во</th>
+                        <th style={{ textAlign: 'right' }}>Цена (₽)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {updLines.map((ul, idx) => (
+                        <tr key={idx}>
+                          <td>
+                            <div style={{ fontSize: 12, color: '#64748b' }}>{ul.name} ({ul.oem || '—'})</div>
+                            <select
+                              value={ul.matchedItemId}
+                              onChange={(e) =>
+                                setUpdLines((prev) =>
+                                  prev.map((row, i) => (i === idx ? { ...row, matchedItemId: e.target.value } : row))
+                                )
+                              }
+                            >
+                              {activeItems.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name} ({w.oem})
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              value={ul.warehouse}
+                              onChange={(e) =>
+                                setUpdLines((prev) =>
+                                  prev.map((row, i) => (i === idx ? { ...row, warehouse: e.target.value } : row))
+                                )
+                              }
+                            >
+                              {warehouseNames.map((wn) => (
+                                <option key={wn} value={wn}>{wn}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="tabular-nums" style={{ textAlign: 'right' }}>{ul.qty}</td>
+                          <td className="tabular-nums" style={{ textAlign: 'right' }}>{formatMoney(ul.price)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <>
+                  <div className="form-grid-2">
+                    <label className="field-label">
+                      Товар
+                      <select value={rcptItemId} onChange={(e) => setRcptItemId(e.target.value)}>
+                        {activeItems.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name} ({w.oem}) — {w.warehouse}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field-label">
+                      Склад строки
+                      <select value={rcptWarehouse} onChange={(e) => setRcptWarehouse(e.target.value)}>
+                        {warehouseNames.map((wn) => (
+                          <option key={wn} value={wn}>{wn}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="form-grid-2">
+                    <label className="field-label">
+                      Количество
+                      <input type="number" min={1} value={rcptQty} onChange={(e) => setRcptQty(e.target.value)} />
+                    </label>
+                    <label className="field-label">
+                      Цена закупки (₽)
+                      <input type="number" min={0} value={rcptPrice} placeholder="Текущая" onChange={(e) => setRcptPrice(e.target.value)} />
+                    </label>
+                  </div>
+                </>
+              )}
               <label className="field-label">
                 Комментарий
                 <input type="text" value={rcptComment} onChange={(e) => setRcptComment(e.target.value)} />
@@ -1069,19 +1226,40 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
                   type="button"
                   className="btn-primary"
                   onClick={() => {
-                    onAddReceipt({
-                      itemId: rcptItemId,
-                      qty: Number(rcptQty) || 0,
-                      purchasePrice: Number(rcptPrice) || 0,
-                      supplier: rcptSupplier,
-                      invoiceNumber: rcptInvNum,
-                      invoiceDate: rcptInvDate,
-                      comment: rcptComment,
-                    });
+                    if (updLines.length > 0) {
+                      for (const ul of updLines) {
+                        if (!ul.matchedItemId || ul.qty <= 0) continue;
+                        onAddReceipt({
+                          itemId: ul.matchedItemId,
+                          qty: ul.qty,
+                          purchasePrice: ul.price,
+                          supplier: rcptSupplier,
+                          invoiceNumber: rcptInvNum,
+                          invoiceDate: rcptInvDate,
+                          warehouse: ul.warehouse,
+                          withVat: rcptWithVat,
+                          comment: rcptComment || `Импорт УПД №${rcptInvNum}`,
+                        });
+                      }
+                      setUpdLines([]);
+                      setUpdMessage(null);
+                    } else {
+                      onAddReceipt({
+                        itemId: rcptItemId,
+                        qty: Number(rcptQty) || 0,
+                        purchasePrice: Number(rcptPrice) || 0,
+                        supplier: rcptSupplier,
+                        invoiceNumber: rcptInvNum,
+                        invoiceDate: rcptInvDate,
+                        warehouse: rcptWarehouse,
+                        withVat: rcptWithVat,
+                        comment: rcptComment,
+                      });
+                    }
                     setReceiptModalOpen(false);
                   }}
                 >
-                  Сохранить
+                  {updLines.length > 0 ? `Провести УПД (${updLines.length} поз.)` : 'Сохранить (FIFO-партия)'}
                 </button>
               </div>
             </div>
@@ -1493,6 +1671,8 @@ export const WarehouseTab: React.FC<WarehouseTabProps> = ({
           open={Boolean(editingItem)}
           item={editingItem}
           isNew={isNewItem}
+          stockLots={stockLots}
+          settings={settings}
           onClose={() => setEditingItem(null)}
           onSave={(saved) => {
             onSaveItem(saved, isNewItem);

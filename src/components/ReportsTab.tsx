@@ -3,8 +3,11 @@ import {
   ClientRecord,
   CrmSettings,
   CrmTask,
+  CustomerOrder,
   SalaryAccrual,
   Sale,
+  ServiceItem,
+  SupplierOrder,
   StockAdjustment,
   StockReceipt,
   StockTransfer,
@@ -17,7 +20,8 @@ import {
   formatRuDateTime,
 } from '../types';
 import { calcServiceLineSalary, calcWorkOrderTotals } from '../logic/math';
-import { calcRequiredOrders, escapeCsvCell } from '../logic/reports';
+import { calcGrossProfitReport, calcRequiredOrders, escapeCsvCell } from '../logic/reports';
+import { calcCompanySalarySummary, calcOrderSalaryBreakdown } from '../logic/salary';
 import { calcSaleTotals } from '../logic/sales';
 import { getTaskBoardColumn, todayIso } from '../logic/tasks';
 
@@ -70,6 +74,9 @@ interface ReportsTabProps {
   transfers: StockTransfer[];
   salaryAccruals: SalaryAccrual[];
   timesheets: TimesheetRecord[];
+  services?: ServiceItem[];
+  supplierOrders?: SupplierOrder[];
+  customerOrders?: CustomerOrder[];
   settings: CrmSettings;
   onOpenWorkOrder: (wo: WorkOrder) => void;
   onCreateSupplierOrder: (item: WarehouseItem, qty: number, supplier: string) => void;
@@ -103,6 +110,9 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   transfers,
   salaryAccruals,
   timesheets,
+  services = [],
+  supplierOrders = [],
+  customerOrders = [],
   settings,
   onOpenWorkOrder,
   onCreateSupplierOrder,
@@ -200,8 +210,18 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   );
 
   const requiredRows = useMemo(
-    () => calcRequiredOrders(activeWarehouse, workOrders, false),
-    [activeWarehouse, workOrders]
+    () => calcRequiredOrders(activeWarehouse, workOrders, false, supplierOrders, customerOrders),
+    [activeWarehouse, workOrders, supplierOrders, customerOrders]
+  );
+
+  const splusGrossProfit = useMemo(
+    () => calcGrossProfitReport(filteredWOs, filteredSales, activeWarehouse, services, staff, settings),
+    [filteredWOs, filteredSales, activeWarehouse, services, staff, settings]
+  );
+
+  const splusSalarySummary = useMemo(
+    () => calcCompanySalarySummary(filteredWOs, filteredSales, services, staff, timesheets, settings),
+    [filteredWOs, filteredSales, services, staff, timesheets, settings]
   );
 
   const stockBalanceRows = useMemo(() => {
@@ -817,14 +837,19 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       {/* 5. ТРЕБУЕТСЯ ЗАКАЗАТЬ */}
       {activeReport === 'required_orders' && (
         <div className="data-table-wrap">
+          <div style={{ padding: '10px 14px', fontSize: 12, color: '#475569', background: '#f8fafc', borderBottom: '1px solid var(--border)' }}>
+            Формула Splus: <strong>Требуется = Заявки + max(0, Мин. остаток − На складе) − Заказано</strong>
+          </div>
           <table className="data-table">
             <thead>
               <tr>
                 <th>Артикул</th>
+                <th>Производитель</th>
                 <th>Наименование</th>
                 <th className="num">Заявки</th>
-                <th className="num">Мин. остаток</th>
+                <th className="num">Мин. остатки</th>
                 <th className="num">На складе</th>
+                <th className="num">Заказано</th>
                 <th className="num">Требуется</th>
                 <th className="num">Оценка закупки</th>
                 <th className="num">Действие</th>
@@ -836,11 +861,15 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                 return (
                   <tr key={r.itemId}>
                     <td className="mono">{r.oem}</td>
+                    <td className="muted-cell">{r.manufacturer ?? '—'}</td>
                     <td className="font-medium">{r.name}</td>
                     <td className="num mono">{formatQty(r.demandQty)}</td>
                     <td className="num mono">{formatQty(r.minStock)}</td>
                     <td className="num mono">{formatQty(r.stockQty)}</td>
-                    <td className="num mono font-medium">{formatQty(r.toOrderQty)} {r.unit}</td>
+                    <td className="num mono">{formatQty(r.orderedQty ?? 0)}</td>
+                    <td className="num mono font-medium" style={{ color: '#b91c1c' }}>
+                      {formatQty(r.toOrderQty)} {r.unit}
+                    </td>
                     <td className="num mono">{formatMoney(r.estimatedCost)}</td>
                     <td className="num">
                       {item && (
@@ -860,7 +889,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               })}
               {requiredRows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="empty-table-cell">
+                  <td colSpan={10} className="empty-table-cell">
                     Все остатки в норме — заказывать ничего не требуется
                   </td>
                 </tr>
@@ -947,33 +976,88 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
 
       {/* 8. ЗАРПЛАТЫ */}
       {activeReport === 'salaries' && (
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Дата</th>
-                <th>Заказ-наряд</th>
-                <th>Авто</th>
-                <th>Сотрудник</th>
-                <th className="num">Зарплата</th>
-                <th>Комментарий</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredWOs.flatMap((wo) =>
-                wo.services.map((s) => (
-                  <tr key={wo.id + '-' + s.id}>
-                    <td className="mono">{formatRuDateTime(wo.startDateTime)}</td>
-                    <td className="mono">№{wo.number}</td>
-                    <td>{wo.vehicleModel}</td>
-                    <td className="font-medium">{s.executorName}</td>
-                    <td className="num mono font-medium">{formatMoney(calcServiceLineSalary(s))}</td>
-                    <td className="muted-cell">{s.name}</td>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="data-table-wrap">
+            <div style={{ padding: '10px 14px', fontWeight: 600, fontSize: 13, background: '#f8fafc', borderBottom: '1px solid var(--border)' }}>
+              Сводный отчёт по зарплате (движок Splus)
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Сотрудник</th>
+                  <th className="num">Выработка</th>
+                  <th className="num">Ответственный</th>
+                  <th className="num">Оклад</th>
+                  <th className="num">Табель</th>
+                  <th className="num">Доп. % комп.</th>
+                  <th className="num">Итого ЗП</th>
+                </tr>
+              </thead>
+              <tbody>
+                {splusSalarySummary.map((r) => (
+                  <tr key={r.staffId}>
+                    <td className="font-medium">{r.staffName}</td>
+                    <td className="num mono">{formatMoney(r.outputPay)}</td>
+                    <td className="num mono">{formatMoney(r.responsiblePay)}</td>
+                    <td className="num mono">{formatMoney(r.baseSalaryPay)}</td>
+                    <td className="num mono">{formatMoney(r.timesheetPay)}</td>
+                    <td className="num mono">{formatMoney(r.extraCompanyPay)}</td>
+                    <td className="num mono font-medium">{formatMoney(r.totalPay)}</td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="data-table-wrap">
+            <div style={{ padding: '10px 14px', fontWeight: 600, fontSize: 13, background: '#f8fafc', borderBottom: '1px solid var(--border)' }}>
+              Детализация начислений по заказ-нарядам и работам
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Дата</th>
+                  <th>Заказ-наряд</th>
+                  <th>Авто</th>
+                  <th>Сотрудник</th>
+                  <th className="num">Зарплата</th>
+                  <th>Правило / Комментарий</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredWOs.flatMap((wo) => {
+                  const gCost = wo.products
+                    .filter((p) => p.source !== 'consumable' && p.stockGroup !== 'client')
+                    .reduce((s, p) => s + (p.fifoCostTotal ?? p.qty * p.purchasePrice), 0);
+                  const cCost = wo.products
+                    .filter((p) => p.source === 'consumable')
+                    .reduce((s, p) => s + (p.fifoCostTotal ?? p.qty * p.purchasePrice), 0);
+                  const br = calcOrderSalaryBreakdown(wo, services, staff, settings, gCost, cCost);
+                  return [
+                    ...br.executorLines.map((el, i) => (
+                      <tr key={`${wo.id}-ex-${i}`}>
+                        <td className="mono">{el.date}</td>
+                        <td className="mono">№{el.workOrderNumber}</td>
+                        <td>{el.vehicle}</td>
+                        <td className="font-medium">{el.staffName}</td>
+                        <td className="num mono font-medium">{formatMoney(el.payAmount)}</td>
+                        <td className="muted-cell">{el.serviceName} · {el.comment}</td>
+                      </tr>
+                    )),
+                    ...br.responsibleLines.map((rl, i) => (
+                      <tr key={`${wo.id}-rp-${i}`}>
+                        <td className="mono">{wo.startDateTime.slice(0, 10)}</td>
+                        <td className="mono">№{wo.number}</td>
+                        <td>{wo.vehicleModel}</td>
+                        <td className="font-medium">{rl.staffName}</td>
+                        <td className="num mono font-medium">{formatMoney(rl.amount)}</td>
+                        <td className="muted-cell">Приёмщик / ответственный · {rl.comment}</td>
+                      </tr>
+                    )),
+                  ];
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -1057,34 +1141,68 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       {/* 11. ВАЛОВАЯ ПРИБЫЛЬ */}
       {activeReport === 'gross_profit' && (
         <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Дата</th>
-                <th>Документ</th>
-                <th>Контрагент</th>
-                <th>Автомобиль</th>
-                <th className="num">Сумма со скидкой</th>
-                <th className="num">Себестоимость</th>
-                <th className="num">Зарплата</th>
-                <th className="num">Прибыль</th>
-              </tr>
-            </thead>
-            <tbody>
-              {grossProfitRows.map((r) => (
-                <tr key={r.wo.id} className="clickable-row" onClick={() => onOpenWorkOrder(r.wo)}>
-                  <td className="mono">{formatRuDateTime(r.wo.startDateTime)}</td>
-                  <td className="mono">ЗН №{r.wo.number}</td>
-                  <td>{r.wo.clientName}</td>
-                  <td>{r.wo.vehicleModel}</td>
-                  <td className="num mono">{formatMoney(r.total)}</td>
-                  <td className="num mono">{formatMoney(r.cogs)}</td>
-                  <td className="num mono">{formatMoney(r.salary)}</td>
-                  <td className="num mono font-medium">{formatMoney(r.profit)}</td>
+          <div style={{ padding: '10px 14px', fontSize: 12, color: '#475569', background: '#f8fafc', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span>
+              Формула Splus: <strong>Прибыль = Сумма со скидкой − Себест. товаров (FIFO) − Себест. расходников − ЗП исполнителей − ЗП приёмщиков</strong>
+            </span>
+            <span className="tabular-nums">
+              Рентабельность: <strong>{splusGrossProfit.marginPct}%</strong>
+            </span>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Дата</th>
+                  <th>Документ</th>
+                  <th>Контрагент</th>
+                  <th>Автомобиль</th>
+                  <th className="num">Сумма со скидкой</th>
+                  <th className="num">Себест. товаров (FIFO)</th>
+                  <th className="num">Себест. расходников</th>
+                  <th className="num">ЗП исполнителей</th>
+                  <th className="num">ЗП приёмщиков</th>
+                  <th className="num">Прибыль</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {splusGrossProfit.rows.map((r) => {
+                  const matchedWo = r.docType === 'workOrder' ? workOrders.find((w) => w.id === r.docId) : undefined;
+                  return (
+                    <tr
+                      key={r.docId}
+                      className={matchedWo ? 'clickable-row' : undefined}
+                      onClick={() => matchedWo && onOpenWorkOrder(matchedWo)}
+                    >
+                      <td className="mono">{r.date}</td>
+                      <td className="mono font-medium">{r.docLabel}</td>
+                      <td>{r.clientName}</td>
+                      <td>{r.vehicle}</td>
+                      <td className="num mono">{formatMoney(r.revenueWithDiscount)}</td>
+                      <td className="num mono">{formatMoney(r.goodsCostFifo)}</td>
+                      <td className="num mono">{formatMoney(r.consumablesCost)}</td>
+                      <td className="num mono">{formatMoney(r.executorsPay)}</td>
+                      <td className="num mono">{formatMoney(r.responsiblesPay)}</td>
+                      <td className="num mono font-medium" style={{ color: r.grossProfit >= 0 ? '#15803d' : '#b91c1c' }}>
+                        {formatMoney(r.grossProfit)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                  <td colSpan={4}>Итого ({splusGrossProfit.rows.length} док.)</td>
+                  <td className="num mono">{formatMoney(splusGrossProfit.totalRevenue)}</td>
+                  <td className="num mono">{formatMoney(splusGrossProfit.totalGoodsCostFifo)}</td>
+                  <td className="num mono">{formatMoney(splusGrossProfit.totalConsumablesCost)}</td>
+                  <td className="num mono">{formatMoney(splusGrossProfit.totalExecutorsPay)}</td>
+                  <td className="num mono">{formatMoney(splusGrossProfit.totalResponsiblesPay)}</td>
+                  <td className="num mono" style={{ color: '#15803d' }}>{formatMoney(splusGrossProfit.totalGrossProfit)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </div>
       )}
 
