@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { Tabs } from './Tabs';
+import { TimesheetCell, TimesheetLegend } from './TimesheetCell';
 import {
   CrmSettings,
   Sale,
@@ -42,7 +43,7 @@ interface StaffTabProps {
   onUpdateTimesheetCell: (staffId: string, month: string, day: number, code: TimesheetCode) => void;
 }
 
-const TS_CYCLE: TimesheetCode[] = ['8', '12', 'В', 'Б', 'О', 'П', 'К', ''];
+
 
 const SALARY_SUBTABS: { id: StaffSalaryScheme; label: string }[] = [
   { id: 'percent', label: 'Процент' },
@@ -609,9 +610,10 @@ setPayoutModal(false);
               />
             </label>
             <span className="muted-cell">
-              Клик по ячейке меняет отметку: 8ч → 12ч → В (вых) → Б (больн) → О (отпуск) → П → К
+              Нажмите на ячейку, чтобы выбрать отметку. Shift + клик переключает на следующую.
             </span>
           </div>
+          <TimesheetLegend />
           <div className="data-table-wrap timesheet-scroll">
             <table className="data-table timesheet-table">
               <thead>
@@ -647,17 +649,15 @@ setPayoutModal(false);
                       <td className="ts-sticky-col font-medium">{s.name}</td>
                       {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
                         const code: TimesheetCode = days[d] ?? '';
-                        const nextCode =
-                          TS_CYCLE[(TS_CYCLE.indexOf(code) + 1) % TS_CYCLE.length] ?? '8';
                         return (
                           <td key={d} className="ts-day-cell">
-                            <button
-                              type="button"
-                              className={'ts-cell-btn ts-code-' + (code || 'empty')}
-                              onClick={() => onUpdateTimesheetCell(s.id, tsMonth, d, nextCode)}
-                            >
-                              {code || '·'}
-                            </button>
+                            <TimesheetCell
+                              staffName={s.name}
+                              month={tsMonth}
+                              day={d}
+                              code={code}
+                              onChange={(next) => onUpdateTimesheetCell(s.id, tsMonth, d, next)}
+                            />
                           </td>
                         );
                       })}

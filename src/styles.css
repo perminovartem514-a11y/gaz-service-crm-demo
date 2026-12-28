@@ -6455,3 +6455,123 @@ button[disabled]:is(.btn-primary, .btn-success, .wo-footer-save-btn, .btn-accent
     height: 32px;
   }
 }
+
+/* Timesheet legend and quick selection */
+.ts-code-П {
+  background: #fff7ed;
+  color: #c2410c;
+  border-color: #fed7aa;
+}
+.ts-code-К {
+  background: #f0fdfa;
+  color: #0f766e;
+  border-color: #99f6e4;
+}
+.ts-code-empty {
+  color: #94a3b8;
+}
+.timesheet-table .ts-cell-btn {
+  padding: 0;
+  line-height: 1;
+}
+.ts-cell-btn:focus-visible,
+.ts-cell-btn[aria-expanded="true"] {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+.ts-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  font-size: 12.5px;
+  color: #475569;
+}
+.ts-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+:where(.ts-chip) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.ts-popover {
+  position: fixed;
+  z-index: 900;
+  width: 250px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+  animation: crm-fade-in 120ms ease-out both;
+}
+.ts-popover-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 13px;
+  color: #0f172a;
+}
+.ts-popover-head span {
+  color: #64748b;
+  font-size: 12px;
+}
+.ts-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #334155;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ts-option:hover { background: #f8fafc; }
+.ts-option:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.ts-option.selected { background: #f1f5f9; font-weight: 600; }
+.ts-option-label { flex: 1; }
+.ts-option-check { color: #2563eb; font-weight: 700; }
+@media (max-width: 600px) {
+  .ts-legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px;
+  }
+  .ts-legend li { white-space: normal; min-width: 0; }
+  .ts-option { min-height: 44px; font-size: 14px; }
+  .ts-popover { width: 270px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-popover { animation: none; }
+}

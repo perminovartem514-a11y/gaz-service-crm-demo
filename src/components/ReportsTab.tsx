@@ -24,6 +24,8 @@ import { calcGrossProfitReport, calcRequiredOrders, escapeCsvCell } from '../log
 import { calcCompanySalarySummary, calcOrderSalaryBreakdown } from '../logic/salary';
 import { calcSaleTotals } from '../logic/sales';
 import { getTaskBoardColumn, todayIso } from '../logic/tasks';
+import { summarizeTimesheet } from '../logic/timesheet';
+import { TimesheetLegend } from './TimesheetCell';
 
 export type ReportTabId =
   | 'summary'
@@ -356,6 +358,17 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   }, [filteredWOs]);
 
   const handleExportCurrent = () => {
+    if (activeReport === 'timesheet') {
+      downloadCsv(
+        'tabel.csv',
+        ['№', 'Сотрудник', 'Должность', 'Отработано дней', 'Отработано часов', 'Выходные', 'Больничные', 'Отпуск', 'Прогулы', 'Командировки'],
+        activeStaff.map((s, idx) => {
+          const t = summarizeTimesheet(timesheets, s.id, dateFrom, dateTo);
+          return [idx + 1, s.name, s.role, t.workedDays, t.workedHours, t.daysOff, t.sick, t.vacation, t.absent, t.trips];
+        })
+      );
+      return;
+    }
     if (activeReport === 'stock_balance') {
       downloadCsv(
         'ostatok_na_skladah.csv',
@@ -1063,41 +1076,45 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
 
       {/* 9. ТАБЕЛЬ */}
       {activeReport === 'timesheet' && (
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>№</th>
-                <th>Сотрудник</th>
-                <th>Должность</th>
-                <th className="num">Отработано дней</th>
-                <th className="num">Отработано часов</th>
-                <th className="num">Выходные</th>
-                <th className="num">Больничные</th>
-                <th className="num">Отпуск</th>
-              </tr>
-            </thead>
-            <tbody>
-              {activeStaff.map((s, idx) => {
-                const rec = timesheets.find((t) => t.staffId === s.id);
-                const vals = Object.values(rec?.days ?? {});
-                const days8 = vals.filter((v) => v === '8').length;
-                const days12 = vals.filter((v) => v === '12').length;
-                return (
-                  <tr key={s.id}>
-                    <td className="mono">{idx + 1}</td>
-                    <td className="font-medium">{s.name}</td>
-                    <td>{s.role}</td>
-                    <td className="num mono">{days8 + days12}</td>
-                    <td className="num mono font-medium">{days8 * 8 + days12 * 12}</td>
-                    <td className="num mono">{vals.filter((v) => v === 'В').length}</td>
-                    <td className="num mono">{vals.filter((v) => v === 'Б').length}</td>
-                    <td className="num mono">{vals.filter((v) => v === 'О').length}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="ts-report">
+          <TimesheetLegend />
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>№</th>
+                  <th>Сотрудник</th>
+                  <th>Должность</th>
+                  <th className="num">Отработано дней</th>
+                  <th className="num">Отработано часов</th>
+                  <th className="num">Выходные</th>
+                  <th className="num">Больничные</th>
+                  <th className="num">Отпуск</th>
+                  <th className="num">Прогулы</th>
+                  <th className="num">Командировки</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeStaff.map((s, idx) => {
+                  const t = summarizeTimesheet(timesheets, s.id, dateFrom, dateTo);
+                  return (
+                    <tr key={s.id}>
+                      <td className="mono">{idx + 1}</td>
+                      <td className="font-medium">{s.name}</td>
+                      <td>{s.role}</td>
+                      <td className="num mono">{t.workedDays}</td>
+                      <td className="num mono font-medium">{t.workedHours}</td>
+                      <td className="num mono">{t.daysOff}</td>
+                      <td className="num mono">{t.sick}</td>
+                      <td className="num mono">{t.vacation}</td>
+                      <td className="num mono">{t.absent}</td>
+                      <td className="num mono">{t.trips}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
