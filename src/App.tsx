@@ -1733,8 +1733,23 @@ export const App: React.FC = () => {
                 ✕
               </button>
             </div>
+            <label className="mobile-drawer-role">
+              <span>Роль доступа</span>
+              <select
+                aria-label="Предпросмотр роли доступа"
+                value={crm.settings.activeRoleId ?? 'admin'}
+                onChange={(e) => {
+                  const nextRole = e.target.value as RoleId;
+                  handleUpdateSettings({ ...crm.settings, activeRoleId: nextRole });
+                }}
+              >
+                {(Object.keys(ROLE_LABELS) as RoleId[]).map((r) => (
+                  <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                ))}
+              </select>
+            </label>
             <div className="mobile-drawer-links">
-              {NAV_ITEMS.map((item) => {
+              {NAV_ITEMS.filter((it) => canAccessSection(crm.settings.activeRoleId, it.id, crm.settings)).map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 return (

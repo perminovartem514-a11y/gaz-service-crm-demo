@@ -6660,3 +6660,31 @@ button[disabled]:is(.btn-primary, .btn-success, .wo-footer-save-btn, .btn-accent
   }
   .icon-action-btn, .ts-cell-btn { min-width: 40px; min-height: 40px; }
 }
+
+.mobile-drawer { overflow-y: auto; }
+.mobile-drawer-role {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 13px;
+  font-weight: 500;
+  color: #374151;
+}
+.mobile-drawer-role select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background-color: #fff;
+  color: #1f2937;
+  font: inherit;
+  font-size: 16px;
+}
+.mobile-drawer-role select:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+.mobile-drawer .modal-close { min-width: 40px; }

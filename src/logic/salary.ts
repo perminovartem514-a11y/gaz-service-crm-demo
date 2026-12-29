@@ -217,6 +217,14 @@ export function calcOrderSalaryBreakdown(
   const executorLines: ExecutorLinePay[] = [];
   let executorsPayTotal = 0;
 
+  // Та же скидка, что используется для итога заказ-наряда: и в процентах, и в рублях.
+  const effectiveServiceDiscountPct =
+    order.serviceDiscountType === 'rub'
+      ? (totals.servicesSubtotal > 0 ? (totals.servicesDiscountRub / totals.servicesSubtotal) * 100 : 0)
+      : order.serviceDiscountValue !== undefined
+        ? clampPct(order.serviceDiscountValue)
+        : order.serviceDiscountPct;
+
   for (const line of order.services) {
     const svc = line.serviceId ? serviceMap.get(line.serviceId) : undefined;
     const member = line.executorId ? staffMap.get(line.executorId) : undefined;
@@ -226,7 +234,7 @@ export function calcOrderSalaryBreakdown(
       svc,
       member,
       settings,
-      order.serviceDiscountPct,
+      effectiveServiceDiscountPct,
       perLineConsumables
     );
     executorsPayTotal = roundMoney(executorsPayTotal + res.payAmount);
