@@ -512,7 +512,7 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                   type="button"
                   className="wo-header-chip-btn"
                   onClick={() => setPrintMenuOpen((v) => !v)}
-                  title="Печатные формы (11)"
+                  title="Печатные формы (13)"
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
                     <polyline points="6 9 6 2 18 2 18 9" />

@@ -4,6 +4,7 @@ import App from './App';
 import { ConfirmProvider } from './components/ConfirmDialog';
 import './styles.css';
 import './settings-controls.css';
+import './print.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

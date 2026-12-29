@@ -36,7 +36,7 @@ import {
 import { RuDateInput } from './RuDateFields';
 
 type SalesSubTab = 'sales' | 'orders';
-type SalePrintType = 'torg12' | 'upd' | 'invoice';
+import { SalePrint, type SalePrintType } from './SalePrint';
 
 interface SalesTabProps {
   sales: Sale[];
@@ -1000,91 +1000,13 @@ export const SalesTab: React.FC<SalesTabProps> = ({
       )}
 
       {printDoc && (
-        <div className="print-modal-backdrop" onClick={() => setPrintDoc(null)}>
-          <div className="print-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header no-print">
-              <div className="subtabs-bar compact-subtabs">
-                {(
-                  [
-                    { id: 'torg12', label: 'ТОРГ-12' },
-                    { id: 'upd', label: 'УПД' },
-                    { id: 'invoice', label: 'Счёт' },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={'subtab-btn ' + (printDoc.form === f.id ? 'active' : '')}
-                    onClick={() => setPrintDoc({ ...printDoc, form: f.id })}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-              <div className="modal-footer-btns">
-                <button type="button" className="btn-primary" onClick={() => window.print()}>
-                  Печать
-                </button>
-                <button type="button" className="modal-close" onClick={() => setPrintDoc(null)}>
-                  ✕
-                </button>
-              </div>
-            </div>
-            <div className="print-sheet">
-              <h2 className="print-doc-title">
-                {printDoc.form === 'torg12'
-                  ? 'Товарная накладная (ТОРГ-12) № ' + printDoc.sale.number
-                  : printDoc.form === 'upd'
-                  ? 'Универсальный передаточный документ (УПД) № ' + printDoc.sale.number
-                  : 'Счёт на отгрузку № ' + printDoc.sale.number}
-              </h2>
-              <div className="print-info-grid">
-                <div>
-                  <strong>Поставщик:</strong> {settings.companyName}, ИНН {settings.companyInn},{' '}
-                  {settings.companyAddress}, тел. {settings.companyPhone}
-                </div>
-                <div>
-                  <strong>Покупатель:</strong> {printDoc.sale.clientName || 'Розничный покупатель'}
-                  <br />
-                  <strong>Дата документа:</strong> {formatRuDateTime(printDoc.sale.date)}
-                </div>
-              </div>
-              <table className="data-table print-table">
-                <thead>
-                  <tr>
-                    <th>№</th>
-                    <th>Наименование</th>
-                    <th>OEM</th>
-                    <th className="num">Кол-во</th>
-                    <th>Ед.</th>
-                    <th className="num">Цена</th>
-                    <th className="num">Сумма</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {printDoc.sale.lines.map((l, idx) => (
-                    <tr key={l.id || makeId('pr')}>
-                      <td>{idx + 1}</td>
-                      <td>{l.name}</td>
-                      <td className="mono">{l.oem}</td>
-                      <td className="num mono">{formatQty(l.qty)}</td>
-                      <td>{l.unit}</td>
-                      <td className="num mono">{formatMoneyExact(l.price)}</td>
-                      <td className="num mono">{formatMoneyExact(calcSaleLineTotal(l))}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="print-total-row">
-                <strong>Итого по документу: {formatMoneyExact(calcSaleTotals(printDoc.sale).total)}</strong>
-              </div>
-              <div className="print-signatures">
-                <div>Отпустил: ________________________</div>
-                <div>Получил: ________________________</div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <SalePrint
+          sale={printDoc.sale}
+          form={printDoc.form}
+          settings={settings}
+          onForm={(form) => setPrintDoc({ ...printDoc, form })}
+          onClose={() => setPrintDoc(null)}
+        />
       )}
     </div>
   );

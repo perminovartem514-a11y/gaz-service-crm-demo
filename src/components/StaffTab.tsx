@@ -23,6 +23,7 @@ import { calcCompanySalarySummary, calcOrderSalaryBreakdown, copySalarySettings 
 import { calcReconciliation } from '../logic/reports';
 import { calcServiceLineSalary } from '../logic/math';
 import { RuDateInput, RuMonthInput } from './RuDateFields';
+import { ListPrintButton } from './ListPrint';
 
 type StaffSubTab = 'staff' | 'accruals' | 'payouts' | 'deleted' | 'timesheet';
 type EmpCardTab = 'main' | 'passport' | 'salary' | 'reconcile';
@@ -613,6 +614,7 @@ setPayoutModal(false);
             <span className="muted-cell">
               Нажмите на ячейку, чтобы выбрать отметку. Shift + клик переключает на следующую.
             </span>
+            <ListPrintButton settings={settings} title="Табель учёта рабочего времени" landscape signatures={[{ caption: 'Ответственное лицо', stamp: true }]} />
           </div>
           <TimesheetLegend />
           <div className="data-table-wrap timesheet-scroll">

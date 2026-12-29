@@ -27,6 +27,7 @@ import { getTaskBoardColumn, todayIso } from '../logic/tasks';
 import { summarizeTimesheet } from '../logic/timesheet';
 import { TimesheetLegend } from './TimesheetCell';
 import { RuDateInput } from './RuDateFields';
+import { ListPrintButton } from './ListPrint';
 
 export type ReportTabId =
   | 'summary'
@@ -488,9 +489,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           <button type="button" className="btn-outline" onClick={handleExportCurrent}>
             Экспорт CSV
           </button>
-          <button type="button" className="btn-outline" onClick={() => window.print()}>
-            Печать
-          </button>
+          <ListPrintButton settings={settings} title="auto" />
         </div>
       </div>
 

@@ -31,6 +31,7 @@ import {
 import { calcSaleTotals, inferCounterpartyKind } from '../logic/sales';
 import { escapeCsvCell } from '../logic/reports';
 import { RuDateInput } from './RuDateFields';
+import { ListPrintButton } from './ListPrint';
 
 type CardTab = 'main' | 'contracts' | 'vehicles' | 'discount' | 'appeals' | 'reconcile';
 
@@ -1158,9 +1159,7 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                       value={dateTo}
                       onChange={(e) => setDateTo(e.target.value)}
                     />
-                    <button type="button" className="btn-outline" onClick={() => window.print()}>
-                      Экспорт и печать
-                    </button>
+                    <ListPrintButton settings={settings} title="Акт сверки" label="Экспорт и печать" />
                   </div>
                   {(() => {
                     const recSummary = calcReconciliation(

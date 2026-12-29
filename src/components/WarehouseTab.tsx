@@ -30,6 +30,8 @@ import {
 } from '../logic/categories';
 import { DEMO_UPD_XML, UpdParsedLine, parseUpdXml } from '../logic/inventory';
 import { RuDateInput } from './RuDateFields';
+import { ListPrintButton } from './ListPrint';
+import { PriceTagsPrint, WarehouseDocPrintButton } from './WarehouseDocPrint';
 
 type WhSubTab =
   | 'goods'
@@ -584,11 +586,18 @@ setSoModalOpen(false);
                   </div>
                 )}
               </div>
+              <PriceTagsPrint items={filteredItems} settings={settings} />
+              <ListPrintButton settings={settings} title="Остатки товаров" />
               <button type="button" className="btn-primary" onClick={openNewItem}>
                 + Добавить товар
               </button>
             </>
           )}
+          {subTab === 'receipts' && (
+            <ListPrintButton settings={settings} title="Поступления на склад" />
+          )}
+          {subTab === 'adjustments' && <ListPrintButton settings={settings} title="Корректировки и списания" />}
+          {subTab === 'transfers' && <ListPrintButton settings={settings} title="Перемещения между складами" />}
           {subTab === 'receipts' && (
             <button
               type="button"
@@ -876,6 +885,7 @@ setSoModalOpen(false);
                 <th className="num">Сумма</th>
                 <th>Комментарий</th>
                 <th>Создал</th>
+                <th className="num">Печать</th>
               </tr>
             </thead>
             <tbody>
@@ -893,11 +903,12 @@ setSoModalOpen(false);
                   </td>
                   <td className="muted-cell">{r.comment || '—'}</td>
                   <td>{r.createdBy || 'Администратор'}</td>
+                  <td className="num"><WarehouseDocPrintButton settings={settings} doc={{ kind: 'receipt', doc: r, index: receipts.length - idx }} /></td>
                 </tr>
               ))}
               {receipts.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="empty-table-cell">
+                  <td colSpan={11} className="empty-table-cell">
                     Поступлений пока нет
                   </td>
                 </tr>
@@ -925,6 +936,7 @@ setSoModalOpen(false);
                 <th className="num">Сумма</th>
                 <th>Комментарий</th>
                 <th>Создал</th>
+                <th className="num">Печать</th>
               </tr>
             </thead>
             <tbody>
@@ -944,6 +956,7 @@ setSoModalOpen(false);
                   </td>
                   <td className="muted-cell">{a.reason}</td>
                   <td>{a.createdBy || 'Администратор'}</td>
+                  <td className="num"><WarehouseDocPrintButton settings={settings} doc={{ kind: 'adjustment', doc: a, index: adjustments.length - idx }} /></td>
                 </tr>
               ))}
             </tbody>
@@ -966,6 +979,7 @@ setSoModalOpen(false);
                 <th>Склад получатель</th>
                 <th>Позиции</th>
                 <th>Комментарий</th>
+                <th className="num">Печать</th>
               </tr>
             </thead>
             <tbody>
@@ -979,11 +993,12 @@ setSoModalOpen(false);
                     {tr.lines.map((l) => l.name + ' (' + formatQty(l.qty) + ' ' + l.unit + ')').join(', ')}
                   </td>
                   <td className="muted-cell">{tr.comment || '—'}</td>
+                  <td className="num"><WarehouseDocPrintButton settings={settings} doc={{ kind: 'transfer', doc: tr }} /></td>
                 </tr>
               ))}
               {transfers.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="empty-table-cell">
+                  <td colSpan={7} className="empty-table-cell">
                     Перемещений между складами пока нет
                   </td>
                 </tr>
