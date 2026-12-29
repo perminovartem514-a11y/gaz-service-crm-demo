@@ -10,7 +10,7 @@ import {
   formatMin,
   parseTimeToMin,
 } from '../types';
-import { RuDateInput } from './RuDateFields';
+import { RuDateInput, RuTimeInput } from './RuDateFields';
 
 interface BookingModalProps {
   open: boolean;
@@ -251,15 +251,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             <div className="form-field">
               <span>Время</span>
               <div className="time-range">
-                <input data-field="time"
-                  type="time"
+                <RuTimeInput data-field="time"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
                   required
                 />
                 <span>–</span>
-                <input
-                  type="time"
+                <RuTimeInput
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
                   required

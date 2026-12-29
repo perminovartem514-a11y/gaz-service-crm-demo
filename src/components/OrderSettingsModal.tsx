@@ -1,3 +1,4 @@
+import { RuTimeInput } from './RuDateFields';
 import React, { useEffect, useRef, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { SettingsDraftContext, InlineEditApi, useSettingsInlineEdit } from './settingsDraftContext';
@@ -1041,19 +1042,19 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                     </label>
                     <label className="form-field">
                       <span>Будни — начало работы</span>
-                      <input type="time" value={cal.weekdayStart} onChange={(e) => updateCal({ weekdayStart: e.target.value })} />
+                      <RuTimeInput value={cal.weekdayStart} onChange={(e) => updateCal({ weekdayStart: e.target.value })} />
                     </label>
                     <label className="form-field">
                       <span>Будни — окончание работы</span>
-                      <input type="time" value={cal.weekdayEnd} onChange={(e) => updateCal({ weekdayEnd: e.target.value })} />
+                      <RuTimeInput value={cal.weekdayEnd} onChange={(e) => updateCal({ weekdayEnd: e.target.value })} />
                     </label>
                     <label className="form-field">
                       <span>Выходные — начало работы</span>
-                      <input type="time" value={cal.weekendStart} onChange={(e) => updateCal({ weekendStart: e.target.value })} />
+                      <RuTimeInput value={cal.weekendStart} onChange={(e) => updateCal({ weekendStart: e.target.value })} />
                     </label>
                     <label className="form-field">
                       <span>Выходные — окончание работы</span>
-                      <input type="time" value={cal.weekendEnd} onChange={(e) => updateCal({ weekendEnd: e.target.value })} />
+                      <RuTimeInput value={cal.weekendEnd} onChange={(e) => updateCal({ weekendEnd: e.target.value })} />
                     </label>
                   </div>
 

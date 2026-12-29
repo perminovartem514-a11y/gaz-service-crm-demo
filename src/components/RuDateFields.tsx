@@ -195,3 +195,46 @@ export const RuDateTimeInput: React.FC<DateTimeProps> = ({ value = '', onChange,
     </span>
   );
 };
+
+export const RuTimeInput: React.FC<{
+  value?: string;
+  onChange?: Change;
+  className?: string;
+  disabled?: boolean;
+  required?: boolean;
+  'data-field'?: string;
+  'aria-label'?: string;
+}> = ({ value = '', onChange, className, disabled, required, 'data-field': dataField, 'aria-label': ariaLabel }) => {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const commit = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 4);
+    let next = raw;
+    if (digits.length === 3) next = '0' + digits[0] + ':' + digits.slice(1);
+    else if (digits.length === 4) next = digits.slice(0, 2) + ':' + digits.slice(2);
+    else if (digits.length === 1 || digits.length === 2) next = digits.padStart(2, '0') + ':00';
+    const m = /^(\d{2}):(\d{2})$/.exec(next);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) {
+      setText(value);
+      return;
+    }
+    setText(next);
+    if (next !== value) onChange?.({ target: { value: next } });
+  };
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      className={className}
+      data-field={dataField}
+      data-ru-time=""
+      aria-label={ariaLabel}
+      placeholder="чч:мм"
+      disabled={disabled}
+      required={required}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={(e) => commit(e.target.value)}
+    />
+  );
+};

@@ -2782,7 +2782,11 @@ button, input, select, textarea {
 
 .time-range input {
   flex: 1;
-  min-width: 0;
+  min-width: 108px;
+}
+
+.form-grid-3:has(.time-range) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(236px, 1.6fr);
 }
 
 .status-picker {

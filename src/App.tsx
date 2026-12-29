@@ -42,6 +42,7 @@ import {
   applyMultiLineAdjustment,
   applyStockReceipt,
   applyStockTransfer,
+  applyTransferLots,
   addReceiptLot,
   applyWorkOrderStockDelta,
   buildInitialStockLots,
@@ -944,8 +945,15 @@ export const App: React.FC = () => {
     setCrm((prev) => {
       const res = applyStockTransfer(prev.warehouse, prev.transfers ?? [], input);
       if (!res.transfer) return prev;
+      const baseLots = prev.stockLots ?? buildInitialStockLots(prev.warehouse, prev.receipts);
+      const moved = applyTransferLots(baseLots, res.transfer, prev.warehouse);
       showToast('Сохранено: перемещение №' + res.transfer.number + ' (' + input.fromWarehouse + ' → ' + input.toWarehouse + ')');
-      return { ...prev, warehouse: res.warehouse, transfers: res.transfers };
+      return {
+        ...prev,
+        warehouse: res.warehouse,
+        stockLots: moved.lots,
+        transfers: [moved.transfer, ...(prev.transfers ?? [])],
+      };
     });
   };
 

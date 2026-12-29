@@ -644,13 +644,27 @@ export interface StockAdjustment {
   lines?: StockAdjustmentLine[];
 }
 
+export interface TransferLotSlice {
+  sourceLotId?: string;
+  destLotId: string;
+  qty: number;
+  date: string;
+  purchasePrice: number;
+  supplier: string;
+  receiptNumber: string;
+  receiptId?: string;
+  withVat?: boolean;
+}
+
 export interface StockTransferLine {
   id: string;
   itemId: string;
+  destItemId?: string;
   name: string;
   oem: string;
   unit: UnitType;
   qty: number;
+  lotMoves?: TransferLotSlice[];
 }
 
 export interface StockTransfer {
@@ -1171,6 +1185,23 @@ export function buildDefaultSettings(): CrmSettings {
     warehouses: ['Основной склад', 'Склад расходников', 'Моторный участок'],
     rolePermissions: buildDefaultRolePermissions(),
     activeRoleId: 'admin',
+    saleStatuses: [
+      { id: 'draft', label: 'Черновик', color: '#64748b' },
+      { id: 'shipped', label: 'Отгружено', color: '#16a34a' },
+      { id: 'cancelled', label: 'Отменено', color: '#dc2626' },
+    ],
+    customerOrderStatuses: [
+      { id: 'new', label: 'Новый', color: '#2563eb' },
+      { id: 'ordered', label: 'Заказан', color: '#0891b2' },
+      { id: 'ready', label: 'Готов к выдаче', color: '#d97706' },
+      { id: 'shipped', label: 'Отгружен', color: '#16a34a' },
+      { id: 'cancelled', label: 'Отменён', color: '#dc2626' },
+    ],
+    taskStatuses: [
+      { id: 'Новая', label: 'Новая', color: '#2563eb' },
+      { id: 'В работе', label: 'В работе', color: '#d97706' },
+      { id: 'Выполнена', label: 'Выполнена', color: '#16a34a' },
+    ],
     calendarSettings: {
       timeZone: 'Europe/Moscow',
       weekdayStart: '08:00',

@@ -6,6 +6,7 @@ import {
   StockReceipt,
   StockTransfer,
   StockTransferLine,
+  TransferLotSlice,
   WarehouseItem,
   WorkOrder,
   makeId,
@@ -343,7 +344,7 @@ export function applyStockTransfer(
     if (moved <= 0) continue;
     src.stockQty = roundQty(src.stockQty - moved);
 
-    const dest = nextWarehouse.find(
+    let dest = nextWarehouse.find(
       (w) =>
         !w.deleted &&
         w.warehouse === input.toWarehouse &&
@@ -352,17 +353,19 @@ export function applyStockTransfer(
     if (dest) {
       dest.stockQty = roundQty(dest.stockQty + moved);
     } else {
-      nextWarehouse.push({
+      dest = {
         ...src,
         id: makeId('wh'),
         warehouse: input.toWarehouse,
         stockQty: moved,
-      });
+      };
+      nextWarehouse.push(dest);
     }
 
     transferLines.push({
       id: makeId('trl'),
       itemId: src.id,
+      destItemId: dest.id,
       name: src.name,
       oem: src.oem,
       unit: src.unit,
@@ -803,4 +806,151 @@ export function applyFifoForStockChanges(
     }
   }
   return { lots: nextLots, fifoCogs: nextCogs };
+}
+
+
+/**
+ * Переносит FIFO-партии вместе с перемещением: на товар-получатель уходят
+ * те же даты и закупочные цены, количество не задваивается и не теряется.
+ */
+export function applyTransferLots(
+  lots: StockLot[],
+  transfer: StockTransfer,
+  warehouse: WarehouseItem[]
+): { lots: StockLot[]; transfer: StockTransfer } {
+  let nextLots = lots.map((l) => ({ ...l }));
+  const lines = transfer.lines.map((line) => {
+    const destItemId = line.destItemId;
+    if (!destItemId) return line;
+    let need = roundQty(clampNonNegative(line.qty));
+    const slices: TransferLotSlice[] = [];
+    const candidates = nextLots
+      .filter((l) => l.itemId === line.itemId && l.remainingQty > 0 && l.warehouse === transfer.fromWarehouse)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const fallback = nextLots
+      .filter((l) => l.itemId === line.itemId && l.remainingQty > 0 && l.warehouse !== transfer.fromWarehouse)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    for (const lot of [...candidates, ...fallback]) {
+      if (need <= 0) break;
+      const take = roundQty(Math.min(lot.remainingQty, need));
+      if (take <= 0) continue;
+      lot.remainingQty = roundQty(lot.remainingQty - take);
+      const destLotId = makeId('lot-tr');
+      nextLots.push({
+        id: destLotId,
+        itemId: destItemId,
+        receiptId: lot.receiptId,
+        receiptNumber: lot.receiptNumber,
+        date: lot.date,
+        warehouse: transfer.toWarehouse,
+        initialQty: take,
+        remainingQty: take,
+        purchasePrice: lot.purchasePrice,
+        supplier: lot.supplier,
+        withVat: lot.withVat,
+      });
+      slices.push({
+        sourceLotId: lot.id,
+        destLotId,
+        qty: take,
+        date: lot.date,
+        purchasePrice: lot.purchasePrice,
+        supplier: lot.supplier,
+        receiptNumber: lot.receiptNumber,
+        receiptId: lot.receiptId,
+        withVat: lot.withVat,
+      });
+      need = roundQty(need - take);
+    }
+    if (need > 0) {
+      const src = warehouse.find((w) => w.id === line.itemId);
+      const destLotId = makeId('lot-tr');
+      const price = roundMoney(clampNonNegative(src?.purchasePrice ?? 0));
+      nextLots.push({
+        id: destLotId,
+        itemId: destItemId,
+        receiptNumber: 'Перемещение №' + transfer.number,
+        date: transfer.date.slice(0, 10),
+        warehouse: transfer.toWarehouse,
+        initialQty: need,
+        remainingQty: need,
+        purchasePrice: price,
+        supplier: 'Перемещение',
+      });
+      slices.push({
+        destLotId,
+        qty: need,
+        date: transfer.date.slice(0, 10),
+        purchasePrice: price,
+        supplier: 'Перемещение',
+        receiptNumber: 'Перемещение №' + transfer.number,
+      });
+    }
+    return { ...line, lotMoves: slices };
+  });
+  return { lots: nextLots, transfer: { ...transfer, lines } };
+}
+
+/** Отмена перемещения: возвращает партии источнику и убирает партии получателя. */
+export function revertTransferLots(lots: StockLot[], transfer: StockTransfer): StockLot[] {
+  let nextLots = lots.map((l) => ({ ...l }));
+  for (const line of transfer.lines) {
+    for (const slice of line.lotMoves ?? []) {
+      const dest = nextLots.find((l) => l.id === slice.destLotId);
+      const stillThere = dest ? roundQty(Math.min(dest.remainingQty, slice.qty)) : 0;
+      if (dest) {
+        dest.remainingQty = roundQty(dest.remainingQty - stillThere);
+        dest.initialQty = roundQty(Math.max(0, dest.initialQty - slice.qty));
+      }
+      if (slice.sourceLotId) {
+        const src = nextLots.find((l) => l.id === slice.sourceLotId);
+        if (src) {
+          src.remainingQty = roundQty(src.remainingQty + slice.qty);
+        } else {
+          nextLots.push({
+            id: slice.sourceLotId,
+            itemId: line.itemId,
+            receiptId: slice.receiptId,
+            receiptNumber: slice.receiptNumber,
+            date: slice.date,
+            warehouse: transfer.fromWarehouse,
+            initialQty: slice.qty,
+            remainingQty: slice.qty,
+            purchasePrice: slice.purchasePrice,
+            supplier: slice.supplier,
+            withVat: slice.withVat,
+          });
+        }
+      } else if (slice.qty > 0) {
+        nextLots.push({
+          id: makeId('lot-tr-back'),
+          itemId: line.itemId,
+          receiptNumber: slice.receiptNumber,
+          date: slice.date,
+          warehouse: transfer.fromWarehouse,
+          initialQty: slice.qty,
+          remainingQty: slice.qty,
+          purchasePrice: slice.purchasePrice,
+          supplier: slice.supplier,
+        });
+      }
+    }
+  }
+  return nextLots.filter((l) => l.initialQty > 0 || l.remainingQty > 0);
+}
+
+export function revertStockTransfer(
+  warehouse: WarehouseItem[],
+  transfer: StockTransfer
+): WarehouseItem[] {
+  const next = warehouse.map((w) => ({ ...w }));
+  for (const line of transfer.lines) {
+    const src = next.find((w) => w.id === line.itemId);
+    if (src) src.stockQty = roundQty(src.stockQty + line.qty);
+    if (line.destItemId) {
+      const dest = next.find((w) => w.id === line.destItemId);
+      if (dest) dest.stockQty = roundQty(dest.stockQty - line.qty);
+    }
+  }
+  return next;
 }

@@ -1,3 +1,4 @@
+import { RuTimeInput } from './RuDateFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CalendarSettings,
@@ -361,10 +362,10 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
             ))}
           </div>
           <div className="form-grid-2">
-            <label className="form-field"><span>Будни — начало</span><input type="time" value={cal.weekdayStart} onChange={(e) => updateCal({ weekdayStart: e.target.value })} /></label>
-            <label className="form-field"><span>Будни — окончание</span><input type="time" value={cal.weekdayEnd} onChange={(e) => updateCal({ weekdayEnd: e.target.value })} /></label>
-            <label className="form-field"><span>Выходные — начало</span><input type="time" value={cal.weekendStart} onChange={(e) => updateCal({ weekendStart: e.target.value })} /></label>
-            <label className="form-field"><span>Выходные — окончание</span><input type="time" value={cal.weekendEnd} onChange={(e) => updateCal({ weekendEnd: e.target.value })} /></label>
+            <label className="form-field"><span>Будни — начало</span><RuTimeInput value={cal.weekdayStart} onChange={(e) => updateCal({ weekdayStart: e.target.value })} /></label>
+            <label className="form-field"><span>Будни — окончание</span><RuTimeInput value={cal.weekdayEnd} onChange={(e) => updateCal({ weekdayEnd: e.target.value })} /></label>
+            <label className="form-field"><span>Выходные — начало</span><RuTimeInput value={cal.weekendStart} onChange={(e) => updateCal({ weekendStart: e.target.value })} /></label>
+            <label className="form-field"><span>Выходные — окончание</span><RuTimeInput value={cal.weekendEnd} onChange={(e) => updateCal({ weekendEnd: e.target.value })} /></label>
           </div>
         </div>
       );
