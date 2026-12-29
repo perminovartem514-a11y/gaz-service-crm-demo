@@ -1,0 +1,272 @@
+/* Visual polish: spacing, controls, contrast, motion. Approved colors and font stay. */
+
+input[type="checkbox"],
+input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+  border: 1.5px solid #9ca3af;
+  background: #fff;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+input[type="checkbox"] { border-radius: 5px; }
+input[type="radio"] { border-radius: 50%; }
+input[type="checkbox"]::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border: 2px solid #fff;
+  border-top: 0;
+  border-right: 0;
+  transform: rotate(-45deg) scale(0);
+  margin-top: -2px;
+}
+input[type="checkbox"]:checked {
+  background: #2563eb;
+  border-color: #2563eb;
+}
+input[type="checkbox"]:checked::after { transform: rotate(-45deg) scale(1); }
+input[type="radio"]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2563eb;
+  transform: scale(0);
+}
+input[type="radio"]:checked { border-color: #2563eb; }
+input[type="radio"]:checked::after { transform: scale(1); }
+input[type="checkbox"]:hover:not(:disabled),
+input[type="radio"]:hover:not(:disabled) { border-color: #2563eb; }
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled { opacity: 0.5; cursor: not-allowed; }
+
+:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+/* Muted text brought to WCAG AA without changing the palette family */
+.sort-arrow,
+.orders-date-sep,
+.settings-pos-num { color: #6b7280; }
+.quick-dot { color: #b45309; }
+.folder-count,
+.kanban-col-count,
+.ts-chip.ts-code-В,
+button.ts-cell-btn.ts-code-В { color: #475569; }
+.task-col-empty,
+.ts-chip.ts-code-empty,
+button.ts-cell-btn.ts-code-empty { color: #64748b; }
+.month-day-num { color: #6b7280; }
+.prio-chip.prio-high,
+.ts-chip.ts-code-Б { color: #b91c1c; }
+.kpi-label,
+.kpi-sub { color: #475569; }
+
+.btn-success,
+.wo-footer-save-btn { background: #15803d; }
+.btn-success:hover:not(:disabled),
+.wo-footer-save-btn:hover:not(:disabled) { background: #166534; }
+
+.num, .mono, td.num, th.num, .td-num {
+  font-variant-numeric: tabular-nums;
+}
+td.num, th.num { text-align: right; }
+
+.data-table thead th,
+.wo-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.empty-table-cell,
+.task-col-empty {
+  color: #475569;
+}
+.empty-table-cell::before,
+.task-col-empty::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 36px;
+  margin: 0 auto 8px;
+  border-radius: 10px;
+  background: #eff6ff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M4 12h10M4 17h7'/%3E%3C/svg%3E") center / 20px 20px no-repeat;
+}
+.task-col-empty::before { margin-bottom: 8px; }
+
+.toast { z-index: 2200; }
+
+.modal-card > .modal-header,
+.modal-card > form > .modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #fff;
+}
+.modal-card > .modal-footer,
+.modal-card > form > .modal-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: #fff;
+}
+
+@keyframes vp-pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes vp-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.modal-card,
+.wo-modal,
+.wo-splus-modal,
+.crm-confirm,
+.dt-popover,
+.orders-dropdown-menu,
+.toast {
+  animation: vp-pop 180ms ease-out;
+}
+.modal-backdrop,
+.wo-backdrop,
+.crm-confirm-backdrop {
+  animation: vp-fade 160ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-card, .wo-modal, .wo-splus-modal, .crm-confirm, .dt-popover, .orders-dropdown-menu, .toast, .modal-backdrop, .wo-backdrop, .crm-confirm-backdrop {
+    animation: none;
+  }
+  input[type="checkbox"], input[type="radio"] { transition: none; }
+}
+
+@media (max-width: 768px) {
+  .orders-date-range {
+    height: auto;
+    min-height: 40px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 8px;
+    gap: 8px;
+    justify-content: flex-start;
+  }
+  .orders-date-range .dt-field {
+    flex: 1 1 132px;
+    min-width: 132px;
+  }
+  .orders-date-range .dt-date,
+  .orders-date-range .orders-date-input,
+  .dt-date.orders-date-input {
+    width: 100%;
+    min-width: 0;
+  }
+  button, .btn-primary, .btn-outline, .btn-accent, .btn-secondary, .btn-success,
+  select, .drawer-item, .settings-nav-item {
+    min-height: 40px;
+  }
+  .dt-icon-btn { width: 32px; height: 32px; }
+  .icon-btn-sm, .icon-action-btn { min-width: 40px; min-height: 40px; }
+}
+
+@media (max-width: 640px) {
+  .modal-backdrop,
+  .wo-backdrop {
+    padding: 0;
+    align-items: stretch;
+  }
+  .modal-card,
+  .wo-modal,
+  .wo-splus-modal {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    min-height: 100%;
+    border-radius: 0;
+  }
+  .modal-footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .modal-footer-total { flex: 1 1 auto; min-width: 0; }
+  .modal-card .data-table-wrap { overflow-x: auto; }
+  .modal-card .data-table { min-width: 0; width: 100%; }
+  .modal-card .data-table .cell-num-input { width: 64px; max-width: 100%; }
+  .modal-card .data-table td,
+  .modal-card .data-table th { padding-left: 6px; padding-right: 6px; }
+}
+
+@media (max-width: 640px) {
+  .modal-card .data-table-wrap.compact { overflow-x: visible; }
+  .modal-card .data-table-wrap.compact .data-table,
+  .modal-card .data-table-wrap.compact .data-table tbody,
+  .modal-card .data-table-wrap.compact .data-table tr,
+  .modal-card .data-table-wrap.compact .data-table td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .modal-card .data-table-wrap.compact .data-table thead { display: none; }
+  .modal-card .data-table-wrap.compact .data-table tr {
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    background: #fff;
+  }
+  .modal-card .data-table-wrap.compact .data-table td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    padding: 6px 0;
+    border: 0;
+  }
+  .modal-card .data-table-wrap.compact .cell-num-input { width: 96px; }
+}
+@media (max-width: 640px) {
+  .lines-table td:nth-child(1)::before { content: "Наименование"; }
+  .lines-table td:nth-child(2)::before { content: "OEM"; }
+  .lines-table td:nth-child(3)::before { content: "Кол-во"; }
+  .lines-table td:nth-child(4)::before { content: "Цена"; }
+  .lines-table td:nth-child(5)::before { content: "Скидка %"; }
+  .lines-table td:nth-child(6)::before { content: "Сумма"; }
+  .lines-table td::before {
+    color: #6b7280;
+    font-size: 12px;
+    font-weight: 500;
+    margin-right: auto;
+  }
+  .lines-table td:nth-child(7)::before { content: none; }
+  .lines-table td[colspan]::before { content: none; }
+}
+.ts-chip.ts-code-О, button.ts-cell-btn.ts-code-О { color: #047857; }
+.badge-pill { }
+button.btn-danger-outline { color: #b91c1c; }
+.caret { color: #4b5563; }
+button.dt-day.is-outside { color: #6b7280; }
+
+@media (max-width: 767px) {
+  .form-grid-3:has(.time-range) {
+    grid-template-columns: 1fr;
+  }
+  .time-range .dt-field { flex: 1 1 0; min-width: 0; }
+  .time-range .dt-time { width: 100%; min-width: 0; }
+}

@@ -652,7 +652,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 </button>
               </div>
 
-              <div className="data-table-wrap compact">
+              <div className="data-table-wrap compact lines-table">
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -926,7 +926,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
                 </button>
               </div>
 
-              <div className="data-table-wrap compact">
+              <div className="data-table-wrap compact lines-table">
                 <table className="data-table">
                   <thead>
                     <tr>
