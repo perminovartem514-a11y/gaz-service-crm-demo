@@ -21,7 +21,7 @@ import {
   saveOrdersUiPrefs,
   sortWorkOrders,
 } from '../logic/orders';
-import { RuDateInput } from './RuDateFields';
+import { DateRangePresets, RuDateInput } from './RuDateFields';
 
 interface OrdersTabProps {
   workOrders: WorkOrder[];
@@ -379,6 +379,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({
             value={dateTo}
             onChange={(e) => setDateTo(e.target.value)}
           />
+          <DateRangePresets from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
         </div>
 
         {hasActiveFilters && (

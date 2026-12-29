@@ -5,6 +5,7 @@ import { ConfirmProvider } from './components/ConfirmDialog';
 import './styles.css';
 import './settings-controls.css';
 import './print.css';
+import './datetime.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -34,6 +34,7 @@ import {
 } from '../logic/settings';
 import { PRINT_FORMS, PrintFormType, PrintPreviewModal } from './PrintPreviewModal';
 import { RuDateTimeInput } from './RuDateFields';
+import { clampEndToStart, splitDateTime, syncEndAfterStartChange } from '../logic/dateTimeInput';
 
 type ModalTab = 'client' | 'services' | 'products' | 'recommendations' | 'tasks';
 
@@ -640,7 +641,15 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 <RuDateTimeInput
 
                   value={draft.startDateTime}
-                  onChange={(e) => updateDraft({ startDateTime: e.target.value })}
+                  aria-label="Начнётся с"
+                  onChange={(e) => {
+                    const startDateTime = e.target.value;
+                    const autoFill = settings.calendarSettings?.autoFillEndDate !== false;
+                    updateDraft({
+                      startDateTime,
+                      endDateTime: syncEndAfterStartChange(startDateTime, draft.endDateTime, 60, autoFill),
+                    });
+                  }}
                 />
               </label>
 
@@ -649,7 +658,9 @@ export const WorkOrderModal: React.FC<WorkOrderModalProps> = ({
                 <RuDateTimeInput
 
                   value={draft.endDateTime}
-                  onChange={(e) => updateDraft({ endDateTime: e.target.value })}
+                  aria-label="Завершится"
+                  fallbackDate={splitDateTime(draft.startDateTime).date || undefined}
+                  onChange={(e) => updateDraft({ endDateTime: clampEndToStart(draft.startDateTime, e.target.value) })}
                 />
               </label>
 

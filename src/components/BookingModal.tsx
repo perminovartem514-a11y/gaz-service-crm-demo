@@ -11,6 +11,7 @@ import {
   parseTimeToMin,
 } from '../types';
 import { RuDateInput, RuTimeInput } from './RuDateFields';
+import { clampEndTime, syncEndTimeAfterStartChange } from '../logic/dateTimeInput';
 
 interface BookingModalProps {
   open: boolean;
@@ -253,13 +254,22 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <div className="time-range">
                 <RuTimeInput data-field="time"
                   value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
+                  date={date}
+                  aria-label="Время начала"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setStartTime(next);
+                    setEndTime((prev) => syncEndTimeAfterStartChange(next, prev, 60));
+                  }}
                   required
                 />
                 <span>–</span>
                 <RuTimeInput
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
+                  date={date}
+                  minTime={startTime || undefined}
+                  aria-label="Время окончания"
+                  onChange={(e) => setEndTime(clampEndTime(startTime, e.target.value))}
                   required
                 />
               </div>

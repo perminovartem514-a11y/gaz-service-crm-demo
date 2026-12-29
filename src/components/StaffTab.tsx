@@ -22,7 +22,7 @@ import {
 import { calcCompanySalarySummary, calcOrderSalaryBreakdown, copySalarySettings } from '../logic/salary';
 import { calcReconciliation } from '../logic/reports';
 import { calcServiceLineSalary } from '../logic/math';
-import { RuDateInput, RuMonthInput } from './RuDateFields';
+import { DateRangePresets, RuDateInput, RuMonthInput } from './RuDateFields';
 import { ListPrintButton } from './ListPrint';
 
 type StaffSubTab = 'staff' | 'accruals' | 'payouts' | 'deleted' | 'timesheet';
@@ -433,6 +433,7 @@ setPayoutModal(false);
             </select>
             <RuDateInput  className="date-input-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
             <RuDateInput  className="date-input-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          <DateRangePresets from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
           </div>
           <div className="data-table-wrap" style={{ marginBottom: 16 }}>
             <div style={{ padding: '10px 14px', fontWeight: 600, fontSize: 13, borderBottom: '1px solid var(--border)', background: '#f8fafc' }}>
@@ -519,6 +520,7 @@ setPayoutModal(false);
             </select>
             <RuDateInput  className="date-input-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
             <RuDateInput  className="date-input-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          <DateRangePresets from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
           </div>
           <div className="data-table-wrap">
             <table className="data-table">

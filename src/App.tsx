@@ -90,6 +90,7 @@ import { StaffTab } from './components/StaffTab';
 import { TasksTab } from './components/TasksTab';
 import { OrdersTab } from './components/OrdersTab';
 import { OrderSettingsModal, SettingsLeftSection } from './components/OrderSettingsModal';
+import { CalendarSettingsProvider } from './components/RuDateFields';
 import { SettingsSection } from './components/SettingsSection';
 import { advanceNumbering, allocateDocNumber, setActiveDateFormat } from './logic/appSettings';
 import type { SettingsGroupId } from './logic/appSettings';
@@ -1654,6 +1655,7 @@ export const App: React.FC = () => {
   const monthCells = useMemo(() => getMonthGrid(currentDate), [currentDate]);
 
   return (
+    <CalendarSettingsProvider value={crm.settings.calendarSettings}>
     <div className={"app-shell density-" + (crm.settings.interfaceSettings?.density || "normal")}>
       {/* Top Dark Header */}
       <header className="topbar no-print">
@@ -2738,6 +2740,7 @@ export const App: React.FC = () => {
 
       {/* Toast */}
     </div>
+    </CalendarSettingsProvider>
   );
 };
 

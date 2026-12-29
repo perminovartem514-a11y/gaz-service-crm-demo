@@ -26,7 +26,7 @@ import { calcSaleTotals } from '../logic/sales';
 import { getTaskBoardColumn, todayIso } from '../logic/tasks';
 import { summarizeTimesheet } from '../logic/timesheet';
 import { TimesheetLegend } from './TimesheetCell';
-import { RuDateInput } from './RuDateFields';
+import { DateRangePresets, RuDateInput } from './RuDateFields';
 import { ListPrintButton } from './ListPrint';
 
 export type ReportTabId =
@@ -461,6 +461,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
             onChange={(e) => setDateTo(e.target.value)}
             aria-label="Дата по"
           />
+          <DateRangePresets from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
           {activeReport === 'work_orders' && (
             <div className="col-picker-wrap">
               <button

@@ -1,0 +1,216 @@
+/* Date / time / month pickers */
+.dt-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  min-width: 0;
+}
+.dt-field .dt-input {
+  width: 100%;
+  min-width: 0;
+  padding-right: 30px !important;
+  font-variant-numeric: tabular-nums;
+}
+.dt-date { width: 9.6rem; max-width: 100%; }
+.dt-time { width: 6.2rem; max-width: 100%; }
+.dt-date.date-input-sm, .dt-date.orders-date-input { width: 9.2rem; }
+.dt-icon-btn {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  padding: 0;
+}
+.dt-icon-btn:hover { background: #f3f4f6; color: #111827; }
+.dt-icon-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.dt-bad .dt-input { border-color: #dc2626 !important; }
+.dt-field.is-disabled { opacity: 0.6; }
+.dt-datetime { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; width: 100%; min-width: 0; }
+.dt-datetime .dt-date { flex: 1 1 0; width: auto; min-width: 0; }
+.dt-datetime .dt-time { flex: 0 1 5.4rem; width: 5.4rem; min-width: 0; }
+.wo-field-box .dt-datetime { flex-wrap: wrap; }
+.wo-field-box .dt-datetime .dt-date { flex: 1 1 100%; }
+.wo-field-box .dt-datetime .dt-time { flex: 1 1 100%; width: 100%; }
+
+.dt-month-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 36px;
+  min-width: 10.5rem;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 7px;
+  background: #fff;
+  font: inherit;
+  color: #111827;
+  cursor: pointer;
+}
+.dt-month-btn svg { color: #6b7280; }
+
+.dt-popover {
+  position: fixed;
+  z-index: 1400;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+  padding: 10px;
+  color: #111827;
+  font-size: 13.5px;
+}
+.dt-cal { width: 272px; }
+.dt-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.dt-cal-title { font-weight: 600; }
+.dt-nav {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 22px;
+  line-height: 1;
+  color: #374151;
+  cursor: pointer;
+}
+.dt-nav:hover { background: #f3f4f6; }
+.dt-weekdays, .dt-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dt-weekdays { margin-bottom: 2px; }
+.dt-weekdays span { text-align: center; font-size: 11.5px; font-weight: 600; color: #6b7280; padding: 4px 0; }
+.dt-weekdays .is-weekend { color: #b45309; }
+.dt-days:focus { outline: none; }
+.dt-days:focus-visible { outline: 2px solid #bfdbfe; border-radius: 8px; }
+.dt-day {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: #111827;
+  cursor: pointer;
+}
+.dt-day:hover { background: #f3f4f6; }
+.dt-day.is-outside { color: #9ca3af; }
+.dt-day.is-today { border-color: #2563eb; color: #1d4ed8; font-weight: 600; }
+.dt-day.is-cursor { box-shadow: inset 0 0 0 2px #93c5fd; }
+.dt-day.is-selected { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; box-shadow: none; }
+.dt-quick { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #f3f4f6; }
+.dt-quick button {
+  flex: 1;
+  height: 32px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  color: #1f2937;
+  cursor: pointer;
+}
+.dt-quick button:hover { background: #f9fafb; border-color: #d1d5db; }
+.dt-quick .dt-quick-clear { color: #6b7280; }
+
+.dt-time-popover { padding: 6px; }
+.dt-slots {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 128px;
+  max-height: 248px;
+  overflow-y: auto;
+  gap: 1px;
+}
+.dt-slot {
+  flex: none;
+  height: 32px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  padding: 0 12px;
+  cursor: pointer;
+  color: #111827;
+}
+.dt-slot:hover { background: #f3f4f6; }
+.dt-slot.is-near { background: #eff6ff; }
+.dt-slot.is-selected { background: #2563eb; color: #fff; font-weight: 600; }
+.dt-slot:disabled { color: #c4c8cf; cursor: not-allowed; background: transparent; }
+
+.dt-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.dt-month-cell {
+  height: 40px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #f9fafb;
+  font: inherit;
+  cursor: pointer;
+}
+.dt-month-cell:hover { background: #f3f4f6; }
+.dt-month-cell.is-today { border-color: #2563eb; color: #1d4ed8; font-weight: 600; }
+.dt-month-cell.is-selected { background: #2563eb; color: #fff; border-color: #2563eb; }
+
+.dt-range-presets { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.dt-preset {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #e5e7eb;
+  border-radius: 7px;
+  background: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  color: #374151;
+  cursor: pointer;
+}
+.dt-preset:hover { background: #f9fafb; }
+.dt-preset.is-active { border-color: #2563eb; color: #1d4ed8; background: #eff6ff; }
+
+@media (max-width: 640px) {
+  .dt-sheet-backdrop { position: fixed; inset: 0; z-index: 1399; background: rgba(15, 23, 42, 0.35); }
+  .dt-popover.dt-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: auto;
+    border-radius: 16px 16px 0 0;
+    padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+    max-height: 85vh;
+    overflow-y: auto;
+  }
+  .dt-sheet-title { font-weight: 600; font-size: 15px; margin-bottom: 8px; text-align: center; }
+  .dt-sheet .dt-cal { width: 100%; }
+  .dt-sheet .dt-day { height: 44px; font-size: 16px; }
+  .dt-sheet .dt-nav { width: 44px; height: 44px; }
+  .dt-sheet .dt-quick button { height: 44px; font-size: 15px; }
+  .dt-sheet .dt-slots {
+    width: 100%;
+    max-height: 50vh;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .dt-sheet .dt-slot { height: 44px; text-align: center; padding: 0; border: 1px solid #e5e7eb; font-size: 15px; }
+  .dt-sheet .dt-month-cell { height: 48px; font-size: 15px; }
+  .dt-date { width: 100%; }
+  .dt-time { width: 6.6rem; }
+  .dt-datetime { flex-wrap: wrap; }
+  .dt-datetime .dt-date { flex: 1 1 9rem; }
+}

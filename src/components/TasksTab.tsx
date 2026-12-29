@@ -21,7 +21,7 @@ import {
   nowLocalIso,
   todayIso,
 } from '../logic/tasks';
-import { RuDateInput } from './RuDateFields';
+import { DateRangePresets, RuDateInput } from './RuDateFields';
 
 interface TasksTabProps {
   tasks: CrmTask[];
@@ -329,6 +329,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
           onChange={(e) => setDateTo(e.target.value)}
           aria-label="Срок по"
         />
+          <DateRangePresets from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
       </div>
 
       {viewMode === 'board' ? (

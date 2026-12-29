@@ -33,7 +33,7 @@ import {
   filterSales,
   makeSaleLine,
 } from '../logic/sales';
-import { RuDateInput } from './RuDateFields';
+import { DateRangePresets, RuDateInput } from './RuDateFields';
 
 type SalesSubTab = 'sales' | 'orders';
 import { SalePrint, type SalePrintType } from './SalePrint';
@@ -367,6 +367,7 @@ export const SalesTab: React.FC<SalesTabProps> = ({
               onChange={(e) => setDateTo(e.target.value)}
               aria-label="Дата по"
             />
+          <DateRangePresets from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
           </>
         ) : (
           <select

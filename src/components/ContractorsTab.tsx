@@ -30,7 +30,7 @@ import {
 } from '../logic/categories';
 import { calcSaleTotals, inferCounterpartyKind } from '../logic/sales';
 import { escapeCsvCell } from '../logic/reports';
-import { RuDateInput } from './RuDateFields';
+import { DateRangePresets, RuDateInput } from './RuDateFields';
 import { ListPrintButton } from './ListPrint';
 
 type CardTab = 'main' | 'contracts' | 'vehicles' | 'discount' | 'appeals' | 'reconcile';
@@ -1159,6 +1159,7 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
                       value={dateTo}
                       onChange={(e) => setDateTo(e.target.value)}
                     />
+          <DateRangePresets from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
                     <ListPrintButton settings={settings} title="Акт сверки" label="Экспорт и печать" />
                   </div>
                   {(() => {
