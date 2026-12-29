@@ -1,3 +1,4 @@
+import { SettingsSelect } from './SettingsControls';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -128,7 +129,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     >
       <div
         ref={dialogRef}
-        className="crm-confirm"
+        className="crm-confirm settings-controls"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -156,11 +157,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             {choice && (
               <label className="crm-confirm-choice">
                 <span>{choice.label}</span>
-                <select value={choiceValue} onChange={(e) => setChoiceValue(e.target.value)}>
+                <SettingsSelect value={choiceValue} onChange={(e) => setChoiceValue(e.target.value)}>
                   {choice.options.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
-                </select>
+                </SettingsSelect>
               </label>
             )}
             {renderChoice && renderChoice(choiceValue, setChoiceValue)}

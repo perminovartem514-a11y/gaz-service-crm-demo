@@ -1,3 +1,4 @@
+import { SettingsIconButton, SettingsInput, SettingsSelect, SettingsTextarea } from './SettingsControls';
 import { RuTimeInput } from './RuDateFields';
 import React, { useEffect, useRef, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
@@ -355,12 +356,10 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
 
   return (
     <div className="modal-backdrop" {...draftRoot} onClick={(e) => { if (e.target === e.currentTarget) (requestClose ?? onClose)(); }}>
-      <div className="settings-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="settings-modal settings-controls" onClick={(e) => e.stopPropagation()}>
         <div className="settings-modal-header">
           <h2>Настройки</h2>
-          <button type="button" className="modal-close" onClick={requestClose ?? onClose} aria-label="Закрыть">
-            ✕
-          </button>
+          <SettingsIconButton icon="close" label="Закрыть" onClick={requestClose ?? onClose} />
         </div>
 
         <div className="settings-modal-body">
@@ -399,13 +398,13 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                   {subTab === 'posts' && (
                     <div>
                       <form className="settings-inline-form" onSubmit={handleAddPost}>
-                        <input
+                        <SettingsInput
                           type="text"
                           placeholder="Название поста (например, Пост №4)"
                           value={newPostName}
                           onChange={(e) => setNewPostName(e.target.value)}
                         />
-                        <input
+                        <SettingsInput
                           type="text"
                           placeholder="Мастер поста"
                           value={newPostMaster}
@@ -422,12 +421,12 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                           <div key={p.id} className="settings-list-row">
                             {editingPostId === p.id ? (
                               <div className="settings-edit-inline">
-                                <input data-field="postEdit"
+                                <SettingsInput data-field="postEdit"
                                   type="text"
                                   value={editPostName}
                                   onChange={(e) => setEditPostName(e.target.value)}
                                 />
-                                <input
+                                <SettingsInput
                                   type="text"
                                   value={editPostMaster}
                                   onChange={(e) => setEditPostMaster(e.target.value)}
@@ -451,27 +450,12 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                                   <span className="settings-row-sub"> · {p.master}</span>
                                 </div>
                                 <div className="settings-row-actions">
-                                  <button
-                                    type="button"
-                                    className="icon-action-btn"
-                                    title="Редактировать"
-                                    onClick={() => {
+                                  <SettingsIconButton icon="edit" label="Редактировать" title="Редактировать" onClick={() => {
                                       setEditingPostId(p.id);
                                       setEditPostName(p.name);
                                       setEditPostMaster(p.master);
-                                    }}
-                                  >
-                                    ✎
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="icon-action-btn danger"
-                                    title="Удалить"
-                                    disabled={settings.posts.length <= 1}
-                                    data-delete-action="OrderSettingsModal" onClick={() => handleDeletePost(p.id)}
-                                  >
-                                    ✕
-                                  </button>
+                                    }} />
+                                  <SettingsIconButton icon="delete" label="Удалить" title="Удалить" disabled={settings.posts.length <= 1} data-delete-action="OrderSettingsModal" onClick={() => handleDeletePost(p.id)} />
                                 </div>
                               </>
                             )}
@@ -531,7 +515,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                   {subTab === 'adSources' && (
                     <div>
                       <form className="settings-inline-form" onSubmit={handleAddAd}>
-                        <input
+                        <SettingsInput
                           type="text"
                           placeholder="Новый источник рекламы (например, Яндекс.Карты)"
                           value={newAdSource}
@@ -546,20 +530,13 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         {settings.adSources.map((ad) => (
                           <div key={ad} className="settings-list-row">
                             <span>{ad}</span>
-                            <button
-                              type="button"
-                              className="icon-action-btn danger"
-                              title="Удалить"
-                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+                            <SettingsIconButton icon="delete" label="Удалить" title="Удалить" data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
   title: "Удалить рекламный источник «" + ad + "»?",
   name: ad,
   blocked: usage((crm) => crm.workOrders.filter((w) => w.adSource === ad).length, "заказ-нарядах"),
   description: "Источник больше не будет доступен при создании заказ-нарядов.",
   patch: { adSources: settings.adSources.filter((x) => x !== ad) },
-})}
-                            >
-                              ✕
-                            </button>
+})} />
                           </div>
                         ))}
                       </div>
@@ -569,7 +546,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                   {subTab === 'complexities' && (
                     <div>
                       <form className="settings-inline-form" onSubmit={handleAddComplexity}>
-                        <input
+                        <SettingsInput
                           type="text"
                           placeholder="Новая сложность работ..."
                           value={newComplexity}
@@ -584,20 +561,13 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         {settings.complexities.map((c) => (
                           <div key={c} className="settings-list-row">
                             <span>{c}</span>
-                            <button
-                              type="button"
-                              className="icon-action-btn danger"
-                              title="Удалить"
-                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+                            <SettingsIconButton icon="delete" label="Удалить" title="Удалить" data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
   title: "Удалить сложность работ «" + c + "»?",
   name: c,
   blocked: usage((crm) => crm.workOrders.filter((w) => w.complexity === c).length + crm.services.filter((s) => s.complexity === c).length, "заказ-нарядах и услугах"),
   description: "Эта сложность больше не будет доступна для выбора.",
   patch: { complexities: settings.complexities.filter((x) => x !== c) },
-})}
-                            >
-                              ✕
-                            </button>
+})} />
                           </div>
                         ))}
                       </div>
@@ -607,13 +577,13 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                   {subTab === 'discountCards' && (
                     <div>
                       <form className="settings-inline-form" onSubmit={handleAddCard} style={{ flexWrap: 'wrap' }}>
-                        <input
+                        <SettingsInput
                           type="text"
                           placeholder="Название карты (например, Партнёр 10%/5%)"
                           value={newCardName}
                           onChange={(e) => setNewCardName(e.target.value)}
                         />
-                        <input
+                        <SettingsInput
                           type="number"
                           min={0}
                           max={100}
@@ -623,7 +593,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                           value={newCardPct}
                           onChange={(e) => setNewCardPct(e.target.value)}
                         />
-                        <input
+                        <SettingsInput
                           type="number"
                           min={0}
                           max={100}
@@ -649,11 +619,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                                 {' '}· работы {card.serviceDiscountPct ?? card.discountPct}% · товары {card.productDiscountPct ?? card.discountPct}%
                               </span>
                             </div>
-                            <button
-                              type="button"
-                              className="icon-action-btn danger"
-                              title="Удалить"
-                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+                            <SettingsIconButton icon="delete" label="Удалить" title="Удалить" data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
   title: "Удалить дисконтную карту «" + card.name + "»?",
   name: card.name,
   blocked: usage((crm) =>
@@ -663,10 +629,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
     "карточках контрагентов, заказ-нарядах и продажах"),
   description: "Карта больше не будет доступна для назначения скидок.",
   patch: { discountCards: settings.discountCards.filter((c) => c.id !== card.id) },
-})}
-                            >
-                              ✕
-                            </button>
+})} />
                           </div>
                         ))}
                       </div>
@@ -732,14 +695,14 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                             >
                               <span>{REQUIRED_FIELD_LABELS[field] ?? field}</span>
                               <div style={{ textAlign: 'center' }}>
-                                <input
+                                <SettingsInput
                                   type="checkbox"
                                   checked={Boolean(docRules.anyStatus[field])}
                                   onChange={() => toggleMatrix('anyStatus', field)}
                                 />
                               </div>
                               <div style={{ textAlign: 'center' }}>
-                                <input
+                                <SettingsInput
                                   type="checkbox"
                                   checked={Boolean(docRules.completedStatus[field])}
                                   onChange={() => toggleMatrix('completedStatus', field)}
@@ -770,20 +733,20 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                             setNewVehPlate('');
                           }}
                         >
-                          <input
+                          <SettingsInput
                             type="text"
                             placeholder="Марка и модель (ГАЗель NN)"
                             value={newVehModel}
                             onChange={(e) => setNewVehModel(e.target.value)}
                           />
-                          <input
+                          <SettingsInput
                             type="text"
                             placeholder="Госномер (А123ВС78)"
                             value={newVehPlate}
                             onChange={(e) => setNewVehPlate(e.target.value)}
                             style={{ maxWidth: 160 }}
                           />
-                          <input
+                          <SettingsInput
                             type="text"
                             placeholder="Год"
                             value={newVehYear}
@@ -823,35 +786,35 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                 <div className="form-grid-2" style={{ marginTop: 12 }}>
                   <label className="form-field">
                     <span>Название организации</span>
-                    <input data-field="companyName" type="text" value={settings.companyName} onChange={(e) => update({ companyName: e.target.value })} />
+                    <SettingsInput data-field="companyName" type="text" value={settings.companyName} onChange={(e) => update({ companyName: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>ИНН / КПП</span>
-                    <input type="text" value={settings.companyInn} onChange={(e) => update({ companyInn: e.target.value })} />
+                    <SettingsInput type="text" value={settings.companyInn} onChange={(e) => update({ companyInn: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>ОГРН</span>
-                    <input type="text" value={settings.companyOgrn ?? ''} onChange={(e) => update({ companyOgrn: e.target.value })} />
+                    <SettingsInput type="text" value={settings.companyOgrn ?? ''} onChange={(e) => update({ companyOgrn: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>Руководитель</span>
-                    <input type="text" value={settings.companyDirector ?? ''} onChange={(e) => update({ companyDirector: e.target.value })} />
+                    <SettingsInput type="text" value={settings.companyDirector ?? ''} onChange={(e) => update({ companyDirector: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>Адрес</span>
-                    <input type="text" value={settings.companyAddress} onChange={(e) => update({ companyAddress: e.target.value })} />
+                    <SettingsInput type="text" value={settings.companyAddress} onChange={(e) => update({ companyAddress: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>Телефон</span>
-                    <input type="text" value={settings.companyPhone} onChange={(e) => update({ companyPhone: e.target.value })} />
+                    <SettingsInput type="text" value={settings.companyPhone} onChange={(e) => update({ companyPhone: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>Банк</span>
-                    <input type="text" value={settings.companyBank ?? ''} onChange={(e) => update({ companyBank: e.target.value })} />
+                    <SettingsInput type="text" value={settings.companyBank ?? ''} onChange={(e) => update({ companyBank: e.target.value })} />
                   </label>
                   <label className="form-field">
                     <span>БИК / Расчётный счёт</span>
-                    <input type="text" value={settings.companyAccount ?? ''} onChange={(e) => update({ companyAccount: e.target.value })} />
+                    <SettingsInput type="text" value={settings.companyAccount ?? ''} onChange={(e) => update({ companyAccount: e.target.value })} />
                   </label>
                 </div>
               </div>
@@ -879,7 +842,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                   <div className="form-grid-2">
                     <label className="form-field">
                       <span>Стоимость нормо-часа (₽)</span>
-                      <input
+                      <SettingsInput
                         type="number"
                         min={0}
                         step={50}
@@ -889,13 +852,13 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                     </label>
                     <label className="form-field">
                       <span>Способ расчёта себестоимости</span>
-                      <select value={settings.costMethod ?? 'FIFO'} onChange={() => update({ costMethod: 'FIFO' })}>
+                      <SettingsSelect value={settings.costMethod ?? 'FIFO'} onChange={() => update({ costMethod: 'FIFO' })}>
                         <option value="FIFO">FIFO (по партиям поступления)</option>
-                      </select>
+                      </SettingsSelect>
                     </label>
                     <label className="form-field">
                       <span>Среднесуточный пробег (км/сутки)</span>
-                      <input
+                      <SettingsInput
                         type="number"
                         min={1}
                         value={settings.avgDailyMileageKm ?? 120}
@@ -904,7 +867,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                     </label>
                     <label className="form-field">
                       <span>Режим расчёта авторекомендаций</span>
-                      <select
+                      <SettingsSelect
                         value={settings.autoRecommendationMode ?? 'mileage_or_time'}
                         onChange={(e) =>
                           update({
@@ -915,7 +878,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         <option value="mileage_or_time">По пробегу / времени (что наступит ранее)</option>
                         <option value="mileage_only">Только по пробегу</option>
                         <option value="time_only">Только по времени (дням)</option>
-                      </select>
+                      </SettingsSelect>
                     </label>
                   </div>
 
@@ -935,7 +898,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                     ).map(([key, label, checked]) => (
                       <label key={key} className="settings-list-row settings-toggle-row">
                         <span>{label}</span>
-                        <input
+                        <SettingsInput
                           type="checkbox"
                           checked={checked}
                           onChange={(e) => update({ [key]: e.target.checked } as Partial<CrmSettings>)}
@@ -947,20 +910,20 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                   <div className="settings-list">
                     <div className="settings-list-head">Правила авторекомендаций (по пробегу / дням)</div>
                     <form className="settings-inline-form" onSubmit={addAutoRule} style={{ padding: '8px 12px', flexWrap: 'wrap' }}>
-                      <input
+                      <SettingsInput
                         type="text"
                         placeholder="Название регламентной работы..."
                         value={newRuleName}
                         onChange={(e) => setNewRuleName(e.target.value)}
                       />
-                      <input
+                      <SettingsInput
                         type="number"
                         style={{ maxWidth: 110 }}
                         placeholder="Интервал км"
                         value={newRuleKm}
                         onChange={(e) => setNewRuleKm(e.target.value)}
                       />
-                      <input
+                      <SettingsInput
                         type="number"
                         style={{ maxWidth: 100 }}
                         placeholder="Дней"
@@ -977,25 +940,19 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                             {' '}· каждые {r.intervalKm.toLocaleString('ru-RU')} км или {r.intervalDays} дн.
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          className="icon-action-btn danger"
-                          data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+                        <SettingsIconButton icon="delete" label="Удалить" data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
   title: "Удалить правило авторекомендаций «" + r.name + "»?",
   name: r.name,
   description: "Новые рекомендации по этому правилу создаваться не будут. Уже созданные рекомендации останутся.",
   patch: { autoRecommendationRules: rules.filter((x) => x.id !== r.id) },
-})}
-                        >
-                          ✕
-                        </button>
+})} />
                       </div>
                     ))}
                   </div>
 
                   <label className="form-field">
                     <span>Текст гарантии (выводится в печатных формах заказ-наряда и акта)</span>
-                    <textarea
+                    <SettingsTextarea
                       rows={4}
                       value={settings.warrantyText ?? def.warrantyText ?? ''}
                       onChange={(e) => update({ warrantyText: e.target.value })}
@@ -1022,15 +979,15 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                   <div className="form-grid-2">
                     <label className="form-field">
                       <span>Часовой пояс</span>
-                      <select value={cal.timeZone} onChange={(e) => updateCal({ timeZone: e.target.value })}>
+                      <SettingsSelect value={cal.timeZone} onChange={(e) => updateCal({ timeZone: e.target.value })}>
                         <option value="Europe/Moscow">Europe/Moscow (UTC+3)</option>
                         <option value="Europe/Samara">Europe/Samara (UTC+4)</option>
                         <option value="Asia/Yekaterinburg">Asia/Yekaterinburg (UTC+5)</option>
-                      </select>
+                      </SettingsSelect>
                     </label>
                     <label className="form-field">
                       <span>Интервал сетки в режиме «День»</span>
-                      <select
+                      <SettingsSelect
                         value={cal.dayStepMinutes}
                         onChange={(e) => updateCal({ dayStepMinutes: Number(e.target.value) as DayStepMinutes })}
                       >
@@ -1038,7 +995,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         <option value={15}>15 минут</option>
                         <option value={30}>30 минут</option>
                         <option value={60}>1 час (60 минут)</option>
-                      </select>
+                      </SettingsSelect>
                     </label>
                     <label className="form-field">
                       <span>Будни — начало работы</span>
@@ -1060,7 +1017,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
 
                   <label className="settings-list-row settings-toggle-row" style={{ border: '1px solid var(--border)', borderRadius: 8 }}>
                     <span>Автоматически подставлять дату завершения заказ-наряда (+2 часа)</span>
-                    <input
+                    <SettingsInput
                       type="checkbox"
                       checked={cal.autoFillEndDate}
                       onChange={(e) => updateCal({ autoFillEndDate: e.target.checked })}
@@ -1118,7 +1075,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         <span>
                           <strong>{p.name}</strong> <span className="settings-row-sub">· {p.master}</span>
                         </span>
-                        <input
+                        <SettingsInput
                           type="checkbox"
                           checked={cal.visiblePostIds.includes(p.id)}
                           onChange={() => togglePost(p.id)}
@@ -1151,7 +1108,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         setNewWarehouseName('');
                       }}
                     >
-                      <input
+                      <SettingsInput
                         type="text"
                         placeholder="Новый склад..."
                         value={newWarehouseName}
@@ -1163,19 +1120,13 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                       <div key={w} className="settings-list-row">
                         <span>{w}</span>
                         {warehouses.length > 1 && (
-                          <button
-                            type="button"
-                            className="icon-action-btn danger"
-                            data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+                          <SettingsIconButton icon="delete" label="Удалить" data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
   title: "Удалить склад «" + w + "»?",
   name: w,
   blocked: usage((crm) => crm.warehouse.filter((i) => i.warehouse === w).length, "карточках товаров"),
   description: "Склад будет удалён из списка складов.",
   patch: { warehouses: warehouses.filter((x) => x !== w) },
-})}
-                          >
-                            ✕
-                          </button>
+})} />
                         )}
                       </div>
                     ))}
@@ -1199,13 +1150,13 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         setNewPriceTypeName('');
                       }}
                     >
-                      <input
+                      <SettingsInput
                         type="text"
                         placeholder="Тип цены (например, Партнёрская)"
                         value={newPriceTypeName}
                         onChange={(e) => setNewPriceTypeName(e.target.value)}
                       />
-                      <input
+                      <SettingsInput
                         type="number"
                         style={{ maxWidth: 110 }}
                         placeholder="Наценка %"
@@ -1237,10 +1188,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                             </button>
                           )}
                           {priceTypes.length > 1 && (
-                            <button
-                              type="button"
-                              className="icon-action-btn danger"
-                              data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+                            <SettingsIconButton icon="delete" label="Удалить" data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
   title: "Удалить тип цены «" + pt.name + "»?",
   name: pt.name,
   blocked: pt.isDefault
@@ -1252,10 +1200,7 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
         "заказ-нарядах, продажах и договорах"),
   description: "Тип цены больше не будет доступен для выбора.",
   patch: { priceTypes: priceTypes.filter((x) => x.id !== pt.id) },
-})}
-                            >
-                              ✕
-                            </button>
+})} />
                           )}
                         </div>
                       </div>
@@ -1278,21 +1223,21 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                         update({ markupRules: [...markupRules, rule] });
                       }}
                     >
-                      <input
+                      <SettingsInput
                         type="number"
                         style={{ maxWidth: 110 }}
                         placeholder="Цена от"
                         value={newMarkupFrom}
                         onChange={(e) => setNewMarkupFrom(e.target.value)}
                       />
-                      <input
+                      <SettingsInput
                         type="number"
                         style={{ maxWidth: 110 }}
                         placeholder="Цена до"
                         value={newMarkupTo}
                         onChange={(e) => setNewMarkupTo(e.target.value)}
                       />
-                      <input
+                      <SettingsInput
                         type="number"
                         style={{ maxWidth: 100 }}
                         placeholder="Наценка %"
@@ -1308,18 +1253,12 @@ const OrderSettingsModalInner: React.FC<OrderSettingsModalProps & { draftUi?: Re
                           <strong>{mr.priceTo >= 9000000 ? '∞' : `${mr.priceTo.toLocaleString('ru-RU')} ₽`}</strong> → наценка{' '}
                           <strong>+{mr.markupPct}%</strong>
                         </span>
-                        <button
-                          type="button"
-                          className="icon-action-btn danger"
-                          data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
+                        <SettingsIconButton icon="delete" label="Удалить" data-delete-action="OrderSettingsModal" onClick={() => void removeSetting({
   title: "Удалить правило наценки «+" + mr.markupPct + "%»?",
   name: "наценка +" + mr.markupPct + "%",
   description: "Правило больше не будет применяться к расчёту цен. Уже сохранённые цены товаров не изменятся.",
   patch: { markupRules: markupRules.filter((x) => x.id !== mr.id) },
-})}
-                        >
-                          ✕
-                        </button>
+})} />
                       </div>
                     ))}
                   </div>

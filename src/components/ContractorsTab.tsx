@@ -1,3 +1,4 @@
+import { SettingsIconButton, SettingsInput } from './SettingsControls';
 import { isColumnVisible } from '../logic/appSettings';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
@@ -1238,17 +1239,15 @@ export const ContractorsTab: React.FC<ContractorsTabProps> = ({
 
       {catModalOpen && (
         <div className="modal-backdrop" {...categoryGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) categoryGuard.close(); }}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card settings-controls" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Новая категория контрагентов</h2>
-              <button type="button" className="modal-close" onClick={categoryGuard.close}>
-                ✕
-              </button>
+              <SettingsIconButton icon="close" label="Закрыть" onClick={categoryGuard.close} />
             </div>
             <div className="modal-body">
               <label className="field-label">
                 Название категории
-                <input data-field="category"
+                <SettingsInput data-field="category"
                   type="text"
                   value={newCatName}
                   placeholder="Например: Страховые компании"

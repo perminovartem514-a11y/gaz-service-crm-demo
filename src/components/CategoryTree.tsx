@@ -1,3 +1,4 @@
+import { SettingsIconButton, SettingsInput } from './SettingsControls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { ConfirmDialog, useConfirm } from './ConfirmDialog';
@@ -339,7 +340,7 @@ export const CategoryTree: React.FC<CategoryTreeProps> = ({
       {dialog && dialog.kind !== 'delete' && (
         <div className="modal-backdrop" {...guard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) guard.close(); }}>
           <div
-            className="modal-card category-dialog"
+            className="modal-card category-dialog settings-controls"
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
@@ -352,16 +353,14 @@ export const CategoryTree: React.FC<CategoryTreeProps> = ({
                     ? 'Новая подкатегория'
                     : 'Новая категория'}
               </h2>
-              <button type="button" className="modal-close" onClick={guard.close} aria-label="Закрыть">
-                ✕
-              </button>
+              <SettingsIconButton icon="close" label="Закрыть" onClick={guard.close} />
             </div>
             <div className="modal-body">
                 <label className="field-label">
                   {dialog.kind === 'add' && dialog.parentPath
                     ? 'Название подкатегории в «' + leafCategoryName(dialog.parentPath) + '»'
                     : 'Название категории'}
-                  <input data-field="category"
+                  <SettingsInput data-field="category"
                     type="text"
                     value={draftName}
                     autoFocus

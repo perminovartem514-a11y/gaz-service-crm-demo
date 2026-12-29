@@ -1,3 +1,4 @@
+import { SettingsIconButton, SettingsInput } from './SettingsControls';
 import React, { useRef, useState } from 'react';
 import { CrmState } from '../types';
 import { useConfirm } from './ConfirmDialog';
@@ -68,7 +69,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className="modal-card"
+        className="modal-card settings-controls"
         style={{ maxWidth: 500 }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
@@ -77,9 +78,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       >
         <div className="modal-header">
           <h2>Данные и резервное копирование</h2>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="Закрыть">
-            ✕
-          </button>
+          <SettingsIconButton icon="close" label="Закрыть" onClick={onClose} />
         </div>
 
         <div className="modal-form">
@@ -100,7 +99,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
               Скачать бэкап (JSON)
             </button>
 
-            <input
+            <SettingsInput
               ref={fileRef}
               type="file"
               accept=".json,application/json"

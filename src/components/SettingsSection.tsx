@@ -1,3 +1,4 @@
+import { SettingsInput, SettingsSelect, SettingsTextarea } from './SettingsControls';
 import { RuTimeInput } from './RuDateFields';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -32,6 +33,7 @@ import { DirectoryEditor, DirectoryRow, moveItem, validateDirectoryName } from '
 import { StatusCatalogEditor } from './StatusCatalogEditor';
 import { SettingsDraftContext, InlineEditApi } from './settingsDraftContext';
 import { useUnsavedChanges } from './useUnsavedChanges';
+import { PriceSettingsEditor } from './PriceSettingsEditor';
 import { useConfirm } from './ConfirmDialog';
 import { addCategory, deleteCategory, renameCategory } from '../logic/categories';
 
@@ -146,6 +148,12 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
     errors: {
       companyName: !draft.companyName.trim() && 'Укажите название компании.',
       inline: !inlineValid && 'Исправьте название в редактируемой строке.',
+      priceNumbers: [
+        ...(draft.priceTypes ?? []).map((p) => p.markupPct),
+        ...(draft.markupRules ?? []).flatMap((r) => [r.priceFrom, r.priceTo, r.markupPct]),
+        ...(draft.discountCards ?? []).flatMap((c) => [c.serviceDiscountPct ?? c.discountPct, c.productDiscountPct ?? c.discountPct]),
+      ].some((n) => n === null || (typeof n === 'number' && !Number.isFinite(n)))
+        && 'Заполните пустые числовые поля в группе «Цены».'
     },
     keepOpenAfterSave: true,
     save: () => {
@@ -293,29 +301,29 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
         <div className="settings-stack">
           <div className="form-grid-2">
             <label className="form-field"><span>Название организации</span>
-              <input data-field="companyName" value={draft.companyName} onChange={(e) => update({ companyName: e.target.value })} />
+              <SettingsInput data-field="companyName" value={draft.companyName} onChange={(e) => update({ companyName: e.target.value })} />
             </label>
             <label className="form-field"><span>Телефон</span>
-              <input value={draft.companyPhone} onChange={(e) => update({ companyPhone: e.target.value })} />
+              <SettingsInput value={draft.companyPhone} onChange={(e) => update({ companyPhone: e.target.value })} />
             </label>
             <label className="form-field"><span>Адрес</span>
-              <input value={draft.companyAddress} onChange={(e) => update({ companyAddress: e.target.value })} />
+              <SettingsInput value={draft.companyAddress} onChange={(e) => update({ companyAddress: e.target.value })} />
             </label>
             <label className="form-field"><span>ИНН (текст для печати)</span>
-              <input value={draft.companyInn} onChange={(e) => update({ companyInn: e.target.value })} />
+              <SettingsInput value={draft.companyInn} onChange={(e) => update({ companyInn: e.target.value })} />
             </label>
             <label className="form-field"><span>КПП (текст для печати)</span>
-              <input value={draft.companyKpp ?? ''} onChange={(e) => update({ companyKpp: e.target.value })} />
+              <SettingsInput value={draft.companyKpp ?? ''} onChange={(e) => update({ companyKpp: e.target.value })} />
             </label>
             <label className="form-field"><span>Руководитель</span>
-              <input value={draft.companyDirector ?? ''} onChange={(e) => update({ companyDirector: e.target.value })} />
+              <SettingsInput value={draft.companyDirector ?? ''} onChange={(e) => update({ companyDirector: e.target.value })} />
             </label>
           </div>
           <div className="settings-logo-row">
             {draft.companyLogo ? <img src={draft.companyLogo} alt="Логотип компании" className="settings-logo" /> : <span className="muted-cell">Логотип не задан</span>}
             <label className="btn-outline settings-file">
               Загрузить логотип
-              <input type="file" accept="image/*" hidden onChange={(e) => onLogo(e.target.files?.[0])} />
+              <SettingsInput type="file" accept="image/*" hidden onChange={(e) => onLogo(e.target.files?.[0])} />
             </label>
             {draft.companyLogo && <button type="button" className="btn-outline" onClick={() => update({ companyLogo: '' })}>Убрать логотип</button>}
           </div>
@@ -357,7 +365,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
             {draft.posts.map((p) => (
               <label key={p.id} className="form-field">
                 <span>{p.name}</span>
-                <input value={p.master} onChange={(e) => update({ posts: draft.posts.map((x) => (x.id === p.id ? { ...x, master: e.target.value } : x)) })} />
+                <SettingsInput value={p.master} onChange={(e) => update({ posts: draft.posts.map((x) => (x.id === p.id ? { ...x, master: e.target.value } : x)) })} />
               </label>
             ))}
           </div>
@@ -375,24 +383,24 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
         <div className="settings-stack">
           <div className="form-grid-2">
             <label className="form-field"><span>Часовой пояс</span>
-              <input value={cal.timeZone} onChange={(e) => updateCal({ timeZone: e.target.value })} />
+              <SettingsInput value={cal.timeZone} onChange={(e) => updateCal({ timeZone: e.target.value })} />
             </label>
             <label className="form-field"><span>Шаг сетки дня</span>
-              <select value={cal.dayStepMinutes} onChange={(e) => updateCal({ dayStepMinutes: Number(e.target.value) as DayStepMinutes })}>
+              <SettingsSelect value={cal.dayStepMinutes} onChange={(e) => updateCal({ dayStepMinutes: Number(e.target.value) as DayStepMinutes })}>
                 {[10, 15, 30, 60].map((n) => <option key={n} value={n}>{n} мин</option>)}
-              </select>
+              </SettingsSelect>
             </label>
           </div>
           <label className="settings-toggle-row">
             <span>Автоматически подставлять окончание заказ-наряда (+2 часа)</span>
-            <input type="checkbox" checked={cal.autoFillEndDate} onChange={(e) => updateCal({ autoFillEndDate: e.target.checked })} />
+            <SettingsInput type="checkbox" checked={cal.autoFillEndDate} onChange={(e) => updateCal({ autoFillEndDate: e.target.checked })} />
           </label>
           <div className="settings-card">
             <h3>Посты, которые видны в календаре</h3>
             {draft.posts.map((p) => (
               <label key={p.id} className="settings-toggle-row">
                 <span>{p.name}</span>
-                <input
+                <SettingsInput
                   type="checkbox"
                   checked={cal.visiblePostIds.includes(p.id)}
                   onChange={() => {
@@ -512,13 +520,13 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
               <h3>Нумерация: {label}</h3>
               <div className="form-grid-3">
                 <label className="form-field"><span>Префикс</span>
-                  <input value={numbering[key].prefix} onChange={(e) => setRule(key, { prefix: e.target.value })} />
+                  <SettingsInput value={numbering[key].prefix} onChange={(e) => setRule(key, { prefix: e.target.value })} />
                 </label>
                 <label className="form-field"><span>Следующий номер</span>
-                  <input type="number" min={0} value={numbering[key].next} onChange={(e) => setRule(key, { next: Math.max(0, Number(e.target.value) || 0) })} />
+                  <SettingsInput type="number" min={0} value={numbering[key].next} onChange={(e) => setRule(key, { next: Math.max(0, Number(e.target.value) || 0) })} />
                 </label>
                 <label className="form-field"><span>Дополнять нулями до</span>
-                  <input type="number" min={0} max={8} value={numbering[key].pad} onChange={(e) => setRule(key, { pad: Math.max(0, Number(e.target.value) || 0) })} />
+                  <SettingsInput type="number" min={0} max={8} value={numbering[key].pad} onChange={(e) => setRule(key, { pad: Math.max(0, Number(e.target.value) || 0) })} />
                 </label>
               </div>
               <p className="muted-cell">Пример: {formatDocNumber(numbering[key], numbering[key].next)}</p>
@@ -528,45 +536,45 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
             <h3>Поля по умолчанию для нового заказ-наряда</h3>
             <div className="form-grid-2">
               <label className="form-field"><span>Статус</span>
-                <select value={defs.status} onChange={(e) => setDefs({ status: e.target.value })}>
+                <SettingsSelect value={defs.status} onChange={(e) => setDefs({ status: e.target.value })}>
                   {draft.statuses.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                </select>
+                </SettingsSelect>
               </label>
               <label className="form-field"><span>Пост</span>
-                <select value={defs.postId} onChange={(e) => setDefs({ postId: Number(e.target.value) })}>
+                <SettingsSelect value={defs.postId} onChange={(e) => setDefs({ postId: Number(e.target.value) })}>
                   {draft.posts.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
+                </SettingsSelect>
               </label>
               <label className="form-field"><span>Сложность</span>
-                <select value={defs.complexity} onChange={(e) => setDefs({ complexity: e.target.value })}>
+                <SettingsSelect value={defs.complexity} onChange={(e) => setDefs({ complexity: e.target.value })}>
                   <option value="">Не задана</option>
                   {draft.complexities.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
+                </SettingsSelect>
               </label>
               <label className="form-field"><span>Рекламный источник</span>
-                <select value={defs.adSource} onChange={(e) => setDefs({ adSource: e.target.value })}>
+                <SettingsSelect value={defs.adSource} onChange={(e) => setDefs({ adSource: e.target.value })}>
                   <option value="">Не задан</option>
                   {draft.adSources.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
+                </SettingsSelect>
               </label>
               <label className="form-field"><span>Причина обращения</span>
-                <select value={defs.appealReason} onChange={(e) => setDefs({ appealReason: e.target.value })}>
+                <SettingsSelect value={defs.appealReason} onChange={(e) => setDefs({ appealReason: e.target.value })}>
                   <option value="">Не задана</option>
                   {(draft.appealReasons ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
+                </SettingsSelect>
               </label>
             </div>
           </div>
           <div className="form-grid-2">
             <label className="form-field"><span>Гарантия, дней</span>
-              <input type="number" min={0} value={defs.warrantyDays} onChange={(e) => setDefs({ warrantyDays: Math.max(0, Number(e.target.value) || 0) })} />
+              <SettingsInput suffix="дн." type="number" min={0} value={defs.warrantyDays} onChange={(e) => setDefs({ warrantyDays: Math.max(0, Number(e.target.value) || 0) })} />
             </label>
             <label className="form-field"><span>Гарантия, км</span>
-              <input type="number" min={0} value={defs.warrantyKm} onChange={(e) => setDefs({ warrantyKm: Math.max(0, Number(e.target.value) || 0) })} />
+              <SettingsInput suffix="км" type="number" min={0} value={defs.warrantyKm} onChange={(e) => setDefs({ warrantyKm: Math.max(0, Number(e.target.value) || 0) })} />
             </label>
           </div>
           <label className="form-field"><span>Текст гарантии для печати</span>
-            <textarea rows={4} value={draft.warrantyText ?? ''} onChange={(e) => update({ warrantyText: e.target.value })} />
+            <SettingsTextarea rows={4} value={draft.warrantyText ?? ''} onChange={(e) => update({ warrantyText: e.target.value })} />
           </label>
         </div>
       );
@@ -577,13 +585,13 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
         <div className="settings-stack">
           {stringDirectory('warehouses', 'Склады', warehouses, (next) => update({ warehouses: next }), (name) => crm.warehouse.filter((w) => w.warehouse === name).length)}
           <label className="form-field"><span>Способ расчёта себестоимости</span>
-            <select value={draft.costMethod ?? 'FIFO'} onChange={() => update({ costMethod: 'FIFO' })}>
+            <SettingsSelect value={draft.costMethod ?? 'FIFO'} onChange={() => update({ costMethod: 'FIFO' })}>
               <option value="FIFO">FIFO — сначала списываются ранние партии</option>
-            </select>
+            </SettingsSelect>
           </label>
           <label className="settings-toggle-row">
             <span>Разрешить отрицательные остатки</span>
-            <input type="checkbox" checked={Boolean(draft.allowNegativeStock)} onChange={(e) => update({ allowNegativeStock: e.target.checked })} />
+            <SettingsInput type="checkbox" checked={Boolean(draft.allowNegativeStock)} onChange={(e) => update({ allowNegativeStock: e.target.checked })} />
           </label>
           {stringDirectory('units', 'Единицы измерения', draft.units ?? [], (next) => update({ units: next }), (name) => crm.warehouse.filter((w) => w.unit === name).length)}
           <CategoryList title="Категории склада" items={whCats} setItems={setWhCats} newCat={newCat} setNewCat={setNewCat} countFor={(name) => crm.warehouse.filter((w) => w.category === name).length} onLink={(from, to) => catLinks.current.push({ kind: 'warehouse', from, to })} />
@@ -592,79 +600,17 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
       );
     }
     if (group === 'prices') {
-      const priceTypes = draft.priceTypes ?? [];
-      const rules = draft.markupRules ?? [];
-      const cards = draft.discountCards ?? [];
-      return (
-        <div className="settings-stack">
-          <div className="settings-card">
-            <h3>Типы цен</h3>
-            {priceTypes.map((pt, index) => (
-              <div key={pt.id} className="dir-row">
-                <input value={pt.name} aria-label="Название типа цены" onChange={(e) => update({ priceTypes: priceTypes.map((x) => (x.id === pt.id ? { ...x, name: e.target.value } : x)) })} />
-                <label>Наценка % <input type="number" value={pt.markupPct} onChange={(e) => update({ priceTypes: priceTypes.map((x) => (x.id === pt.id ? { ...x, markupPct: Number(e.target.value) || 0 } : x)) })} /></label>
-                <label><input type="radio" name="defaultPrice" checked={Boolean(pt.isDefault)} onChange={() => update({ priceTypes: priceTypes.map((x) => ({ ...x, isDefault: x.id === pt.id })) })} /> По умолчанию</label>
-                <button type="button" className="icon-action-btn" disabled={index === 0} onClick={() => update({ priceTypes: moveItem(priceTypes, pt.id, -1) })}>↑</button>
-                <button type="button" className="icon-action-btn" disabled={index === priceTypes.length - 1} onClick={() => update({ priceTypes: moveItem(priceTypes, pt.id, 1) })}>↓</button>
-                <button type="button" className="icon-action-btn danger" aria-label={'Удалить тип цены ' + pt.name} onClick={() => void (async () => {
-                  if (pt.isDefault) { await ask({ kind: 'blocked', title: 'Нельзя удалить «' + pt.name + '»', description: 'Это тип цены по умолчанию.' }); return; }
-                  const ok = await confirm({ title: 'Удалить тип цены «' + pt.name + '»?', description: 'Тип цены пропадёт из списков. Уже сохранённые цены в документах останутся.' });
-                  if (ok) update({ priceTypes: priceTypes.filter((x) => x.id !== pt.id) });
-                })()}>✕</button>
-              </div>
-            ))}
-            <button type="button" className="btn-outline" onClick={() => update({ priceTypes: [...priceTypes, { id: makeId('pt'), name: 'Новый тип цены', markupPct: 25 }] })}>Добавить тип цены</button>
-          </div>
-          <div className="settings-card">
-            <h3>Наценки по диапазонам закупки</h3>
-            {rules.map((r) => (
-              <div key={r.id} className="dir-row">
-                <label>От <input type="number" value={r.priceFrom} onChange={(e) => update({ markupRules: rules.map((x) => (x.id === r.id ? { ...x, priceFrom: Number(e.target.value) || 0 } : x)) })} /></label>
-                <label>До <input type="number" value={r.priceTo} onChange={(e) => update({ markupRules: rules.map((x) => (x.id === r.id ? { ...x, priceTo: Number(e.target.value) || 0 } : x)) })} /></label>
-                <label>% <input type="number" value={r.markupPct} onChange={(e) => update({ markupRules: rules.map((x) => (x.id === r.id ? { ...x, markupPct: Number(e.target.value) || 0 } : x)) })} /></label>
-                <button type="button" className="icon-action-btn danger" onClick={() => void (async () => {
-                  const ok = await confirm({ title: 'Удалить правило наценки?', description: 'Диапазон перестанет участвовать в проценке.' });
-                  if (ok) update({ markupRules: rules.filter((x) => x.id !== r.id) });
-                })()}>✕</button>
-              </div>
-            ))}
-            <button type="button" className="btn-outline" onClick={() => update({ markupRules: [...rules, { id: makeId('mr'), priceFrom: 0, priceTo: 1000, markupPct: 30 }] })}>Добавить диапазон</button>
-          </div>
-          <div className="settings-card">
-            <h3>Дисконтные карты</h3>
-            {cards.map((c) => (
-              <div key={c.id} className="dir-row">
-                <input value={c.name} onChange={(e) => update({ discountCards: cards.map((x) => (x.id === c.id ? { ...x, name: e.target.value } : x)) })} />
-                <label>Услуги % <input type="number" value={c.serviceDiscountPct ?? c.discountPct} onChange={(e) => update({ discountCards: cards.map((x) => (x.id === c.id ? { ...x, serviceDiscountPct: Number(e.target.value) || 0 } : x)) })} /></label>
-                <label>Товары % <input type="number" value={c.productDiscountPct ?? c.discountPct} onChange={(e) => update({ discountCards: cards.map((x) => (x.id === c.id ? { ...x, productDiscountPct: Number(e.target.value) || 0 } : x)) })} /></label>
-                <button type="button" className="icon-action-btn danger" onClick={() => void (async () => {
-                  const ok = await confirm({ title: 'Удалить карту «' + c.name + '»?', description: 'Карта пропадёт из выбора. Уже применённые скидки в документах останутся.' });
-                  if (ok) update({ discountCards: cards.filter((x) => x.id !== c.id) });
-                })()}>✕</button>
-              </div>
-            ))}
-            <button type="button" className="btn-outline" onClick={() => update({ discountCards: [...cards, { id: makeId('dc'), name: 'Новая карта', discountPct: 5, serviceDiscountPct: 5, productDiscountPct: 5 }] })}>Добавить карту</button>
-          </div>
-          <label className="form-field"><span>Округление цен</span>
-            <select value={draft.priceRounding ?? 'none'} onChange={(e) => update({ priceRounding: e.target.value as CrmSettings['priceRounding'] })}>
-              <option value="none">До копеек</option>
-              <option value="ruble">До рубля</option>
-              <option value="ten">До 10 рублей</option>
-              <option value="hundred">До 100 рублей</option>
-            </select>
-          </label>
-        </div>
-      );
+      return <PriceSettingsEditor draft={draft} update={update} current={() => draftRef.current} />;
     }
     if (group === 'services') {
       return (
         <div className="settings-stack">
           <label className="form-field"><span>Ставка нормо-часа, ₽</span>
-            <input type="number" min={0} value={draft.normHourRate ?? 2200} onChange={(e) => update({ normHourRate: Math.max(0, Number(e.target.value) || 0) })} />
+            <SettingsInput suffix="₽" type="number" min={0} value={draft.normHourRate ?? 2200} onChange={(e) => update({ normHourRate: Math.max(0, Number(e.target.value) || 0) })} />
           </label>
           <label className="settings-toggle-row">
             <span>Фиксированная цена услуги. Если выключено, цена = нормо-часы × ставка.</span>
-            <input type="checkbox" checked={draft.fixedServicePrice !== false} onChange={(e) => update({ fixedServicePrice: e.target.checked })} />
+            <SettingsInput type="checkbox" checked={draft.fixedServicePrice !== false} onChange={(e) => update({ fixedServicePrice: e.target.checked })} />
           </label>
           {stringDirectory('complexities', 'Классы сложности авто', draft.complexities, (next) => update({ complexities: next }), (name) => crm.services.filter((s) => s.complexity === name).length + crm.workOrders.filter((w) => w.complexity === name).length)}
         </div>
@@ -674,21 +620,21 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
       const sal = draft.salaryDefaults ?? migrateSettings(draft).salaryDefaults!;
       const setSal = (patch: Partial<typeof sal>) => update({ salaryDefaults: { ...sal, ...patch } });
       return (
-        <div className="form-grid-2">
+        <div className="form-grid-2 settings-salary">
           <label className="form-field"><span>Схема для нового сотрудника</span>
-            <select value={sal.scheme} onChange={(e) => setSal({ scheme: e.target.value as typeof sal.scheme })}>
+            <SettingsSelect value={sal.scheme} onChange={(e) => setSal({ scheme: e.target.value as typeof sal.scheme })}>
               <option value="percent">Процент</option>
               <option value="fixed">Фиксированная</option>
               <option value="hourly">Руб./час</option>
               <option value="base">Оклад</option>
               <option value="timesheet">Табель</option>
-            </select>
+            </SettingsSelect>
           </label>
-          <label className="form-field"><span>Процент по умолчанию</span><input type="number" value={sal.percent} onChange={(e) => setSal({ percent: Number(e.target.value) || 0 })} /></label>
-          <label className="form-field"><span>Ставка за час</span><input type="number" value={sal.hourlyRate} onChange={(e) => setSal({ hourlyRate: Number(e.target.value) || 0 })} /></label>
-          <label className="form-field"><span>Фиксированная сумма</span><input type="number" value={sal.fixedSalary} onChange={(e) => setSal({ fixedSalary: Number(e.target.value) || 0 })} /></label>
-          <label className="form-field"><span>Оклад</span><input type="number" value={sal.baseSalary} onChange={(e) => setSal({ baseSalary: Number(e.target.value) || 0 })} /></label>
-          <label className="form-field"><span>Процент услуги по умолчанию</span><input type="number" value={sal.servicePercent} onChange={(e) => setSal({ servicePercent: Number(e.target.value) || 0 })} /></label>
+          <label className="form-field"><span>Процент по умолчанию</span><SettingsInput suffix="%" type="number" value={sal.percent} onChange={(e) => setSal({ percent: Number(e.target.value) || 0 })} /></label>
+          <label className="form-field"><span>Ставка за час</span><SettingsInput suffix="₽" type="number" value={sal.hourlyRate} onChange={(e) => setSal({ hourlyRate: Number(e.target.value) || 0 })} /></label>
+          <label className="form-field"><span>Фиксированная сумма</span><SettingsInput suffix="₽" type="number" value={sal.fixedSalary} onChange={(e) => setSal({ fixedSalary: Number(e.target.value) || 0 })} /></label>
+          <label className="form-field"><span>Оклад</span><SettingsInput suffix="₽" type="number" value={sal.baseSalary} onChange={(e) => setSal({ baseSalary: Number(e.target.value) || 0 })} /></label>
+          <label className="form-field"><span>Процент услуги по умолчанию</span><SettingsInput suffix="%" type="number" value={sal.servicePercent} onChange={(e) => setSal({ servicePercent: Number(e.target.value) || 0 })} /></label>
         </div>
       );
     }
@@ -711,9 +657,10 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
                     <tr key={field}>
                       <td>{REQUIRED_FIELD_LABELS[field] ?? field}</td>
                       {(['anyStatus', 'completedStatus'] as const).map((scope) => (
-                        <td key={scope}>
-                          <input
+                        <td key={scope} data-label={scope === 'anyStatus' ? 'Любой статус' : 'Завершённый статус'}>
+                          <SettingsInput
                             type="checkbox"
+                            aria-label={(REQUIRED_FIELD_LABELS[field] ?? field) + ': ' + (scope === 'anyStatus' ? 'Любой статус' : 'Завершённый статус')}
                             checked={Boolean(matrix[doc.id]?.[scope]?.[field])}
                             onChange={(e) => update({
                               requiredFieldsMatrix: {
@@ -751,8 +698,9 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
                 <tr key={section}>
                   <td>{SECTION_LABELS[section]}</td>
                   {roles.map((role) => (
-                    <td key={role}>
-                      <select
+                    <td key={role} data-label={ROLE_LABELS[role]}>
+                      <SettingsSelect
+                        aria-label={SECTION_LABELS[section] + ': ' + ROLE_LABELS[role]}
                         value={matrix[role]?.[section] ?? 'full'}
                         disabled={role === 'admin' && section === 'settings'}
                         onChange={(e) => update({
@@ -765,7 +713,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
                         <option value="full">Полный</option>
                         <option value="read">Просмотр</option>
                         <option value="none">Нет доступа</option>
-                      </select>
+                      </SettingsSelect>
                     </td>
                   ))}
                 </tr>
@@ -821,14 +769,14 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
       return (
         <div className="settings-stack">
           <label className="form-field"><span>Дополнительная строка шапки</span>
-            <input value={pr.headerNote} onChange={(e) => setPr({ headerNote: e.target.value })} />
+            <SettingsInput value={pr.headerNote} onChange={(e) => setPr({ headerNote: e.target.value })} />
           </label>
-          <label className="settings-toggle-row"><span>Показывать логотип</span><input type="checkbox" checked={pr.showLogo} onChange={(e) => setPr({ showLogo: e.target.checked })} /></label>
-          <label className="settings-toggle-row"><span>Показывать реквизиты</span><input type="checkbox" checked={pr.showRequisites} onChange={(e) => setPr({ showRequisites: e.target.checked })} /></label>
-          <label className="form-field"><span>Подпись исполнителя</span><input value={pr.executorSignature} onChange={(e) => setPr({ executorSignature: e.target.value })} /></label>
-          <label className="form-field"><span>Подпись заказчика</span><input value={pr.clientSignature} onChange={(e) => setPr({ clientSignature: e.target.value })} /></label>
-          <label className="form-field"><span>Текст акта</span><textarea rows={3} value={pr.actText} onChange={(e) => setPr({ actText: e.target.value })} /></label>
-          <label className="form-field"><span>Текст акта осмотра / приёмки</span><textarea rows={4} value={pr.inspectionText} onChange={(e) => setPr({ inspectionText: e.target.value })} /></label>
+          <label className="settings-toggle-row"><span>Показывать логотип</span><SettingsInput type="checkbox" checked={pr.showLogo} onChange={(e) => setPr({ showLogo: e.target.checked })} /></label>
+          <label className="settings-toggle-row"><span>Показывать реквизиты</span><SettingsInput type="checkbox" checked={pr.showRequisites} onChange={(e) => setPr({ showRequisites: e.target.checked })} /></label>
+          <label className="form-field"><span>Подпись исполнителя</span><SettingsInput value={pr.executorSignature} onChange={(e) => setPr({ executorSignature: e.target.value })} /></label>
+          <label className="form-field"><span>Подпись заказчика</span><SettingsInput value={pr.clientSignature} onChange={(e) => setPr({ clientSignature: e.target.value })} /></label>
+          <label className="form-field"><span>Текст акта</span><SettingsTextarea rows={3} value={pr.actText} onChange={(e) => setPr({ actText: e.target.value })} /></label>
+          <label className="form-field"><span>Текст акта осмотра / приёмки</span><SettingsTextarea rows={4} value={pr.inspectionText} onChange={(e) => setPr({ inspectionText: e.target.value })} /></label>
           <div className="settings-card">
             <h3>Колонки в печатных формах</h3>
             {([
@@ -841,7 +789,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
             ] as const).map(([key, label]) => (
               <label key={key} className="settings-toggle-row">
                 <span>{label}</span>
-                <input type="checkbox" checked={pr[key]} onChange={(e) => setPr({ [key]: e.target.checked })} />
+                <SettingsInput type="checkbox" checked={pr[key]} onChange={(e) => setPr({ [key]: e.target.checked })} />
               </label>
             ))}
           </div>
@@ -855,26 +803,26 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
         <div className="settings-stack">
           <div className="form-grid-2">
             <label className="form-field"><span>Плотность таблиц</span>
-              <select value={ui.density} onChange={(e) => setUi({ density: e.target.value as typeof ui.density })}>
+              <SettingsSelect value={ui.density} onChange={(e) => setUi({ density: e.target.value as typeof ui.density })}>
                 <option value="compact">Компактная</option>
                 <option value="normal">Обычная</option>
                 <option value="comfortable">Просторная</option>
-              </select>
+              </SettingsSelect>
             </label>
             <label className="form-field"><span>Стартовый раздел</span>
-              <select value={ui.startSection} onChange={(e) => setUi({ startSection: e.target.value as typeof ui.startSection })}>
+              <SettingsSelect value={ui.startSection} onChange={(e) => setUi({ startSection: e.target.value as typeof ui.startSection })}>
                 {NAV_SECTION_LABELS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-              </select>
+              </SettingsSelect>
             </label>
             <label className="form-field"><span>Акцентный цвет</span>
-              <input type="color" value={ui.accentColor} onChange={(e) => setUi({ accentColor: e.target.value })} />
+              <SettingsInput type="color" value={ui.accentColor} onChange={(e) => setUi({ accentColor: e.target.value })} />
             </label>
             <label className="form-field"><span>Формат даты</span>
-              <select value={ui.dateFormat} onChange={(e) => setUi({ dateFormat: e.target.value as typeof ui.dateFormat })}>
+              <SettingsSelect value={ui.dateFormat} onChange={(e) => setUi({ dateFormat: e.target.value as typeof ui.dateFormat })}>
                 <option value="dmy">31.12.2026</option>
                 <option value="iso">2026-12-31</option>
                 <option value="long">31 декабря 2026</option>
-              </select>
+              </SettingsSelect>
             </label>
           </div>
           {COLUMN_SECTIONS.map((section) => (
@@ -883,7 +831,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
               {section.columns.map((col) => (
                 <label key={col.id} className="settings-toggle-row">
                   <span>{col.label}</span>
-                  <input
+                  <SettingsInput
                     type="checkbox"
                     checked={ui.columns[section.id]?.[col.id] !== false && (ui.columns[section.id]?.[col.id] ?? col.defaultVisible)}
                     onChange={(e) => setUi({
@@ -906,7 +854,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
         <div className="backup-actions">
           <button type="button" className="btn-primary" onClick={downloadBackup}>Скачать JSON</button>
           <button type="button" className="btn-outline" onClick={() => fileRef.current?.click()}>Загрузить JSON</button>
-          <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={async (e) => {
+          <SettingsInput ref={fileRef} type="file" accept=".json,application/json" hidden onChange={async (e) => {
             setBackupError('');
             const file = e.target.files?.[0];
             if (!file) return;
@@ -943,7 +891,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
 
   return (
     <SettingsDraftContext.Provider value={context}>
-      <div className={'settings-page' + (group ? ' settings-page-open' : '')} {...guard.inlineProps}>
+      <div className={'settings-page settings-controls' + (group ? ' settings-page-open' : '')} {...guard.inlineProps}>
         <div className="settings-page-head">
           <div>
             <h1>Настройки</h1>
@@ -954,7 +902,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
           <aside className="settings-nav" aria-label="Группы настроек">
             <label className="settings-search">
               <span className="sr-only">Поиск по настройкам</span>
-              <input
+              <SettingsInput
                 type="search"
                 placeholder="Поиск по настройкам"
                 value={query}
@@ -987,7 +935,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
                     <p>{current.hint}</p>
                   </div>
                   {group !== 'backup' && (
-                    <button type="button" className="btn-outline" onClick={() => void resetGroup(group)}>Сбросить к умолчанию</button>
+                    <button type="button" className="btn-outline settings-reset" onClick={() => void resetGroup(group)}>Сбросить к умолчанию</button>
                   )}
                 </div>
                 {body()}

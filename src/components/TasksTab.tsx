@@ -1,3 +1,4 @@
+import { SettingsIconButton, SettingsInput } from './SettingsControls';
 import React, { useMemo, useState } from 'react';
 import { useUnsavedChanges } from './useUnsavedChanges';
 import { useConfirm } from './ConfirmDialog';
@@ -762,12 +763,10 @@ export const TasksTab: React.FC<TasksTabProps> = ({
 
       {settingsOpen && (
         <div className="modal-backdrop" {...taskSettingsGuard.rootProps} onClick={(e) => { if (e.target === e.currentTarget) taskSettingsGuard.close(); }}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card settings-controls" role="dialog" aria-modal="true" aria-label="Настройки задачника" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>Настройки задачника</h2>
-              <button type="button" className="modal-close" onClick={taskSettingsGuard.close}>
-                ✕
-              </button>
+              <SettingsIconButton icon="close" label="Закрыть" onClick={taskSettingsGuard.close} />
             </div>
             <div className="modal-body">
               <div className="subtabs-bar compact-subtabs">
@@ -794,7 +793,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 </button>
               </div>
               <div className="inline-add-row">
-                <input data-field="newSetting"
+                <SettingsInput data-field="newSetting"
                   type="text"
                   className="filter-search"
                   placeholder="Добавить пункт..."
@@ -809,10 +808,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                 {taskSettings[settingsTab].map((item, idx) => (
                   <li key={item + '-' + idx}>
                     <span>{item}</span>
-                    <button
-                      type="button"
-                      className="icon-btn-sm danger"
-                      data-delete-action="TasksTab" onClick={() => void (async () => {
+                    <SettingsIconButton icon="delete" label={'Удалить: ' + item} data-delete-action="TasksTab" onClick={() => void (async () => {
   const label = settingsTab === "types" ? "тип задачи" : settingsTab === "templates" ? "формулировку задачи" : "сообщение";
   const linked = settingsTab === "types" ? tasks.filter((t) => t.taskType === item).length : 0;
   if (linked) {
@@ -833,10 +829,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
     ...taskSettings,
     [settingsTab]: taskSettings[settingsTab].filter((_, i) => i !== idx),
   });
-})()}
-                    >
-                      ✕
-                    </button>
+})()} />
                   </li>
                 ))}
               </ul>

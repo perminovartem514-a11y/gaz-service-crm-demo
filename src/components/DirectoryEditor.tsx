@@ -1,3 +1,4 @@
+import { SettingsAddButton, SettingsIconButton, SettingsInput } from './SettingsControls';
 import React, { useState } from 'react';
 import { useConfirm } from './ConfirmDialog';
 import { useSettingsInlineEdit } from './settingsDraftContext';
@@ -125,16 +126,16 @@ export const DirectoryEditor: React.FC<DirectoryEditorProps> = ({
       </div>
       <form className="settings-inline-form dir-add" onSubmit={submitAdd}>
         {withColor && (
-          <input type="color" value={newColor} onChange={(e) => setNewColor(e.target.value)} aria-label="Цвет нового значения" />
+          <SettingsInput type="color" value={newColor} onChange={(e) => setNewColor(e.target.value)} aria-label="Цвет нового значения" />
         )}
-        <input
+        <SettingsInput
           type="text"
           value={newName}
           placeholder="Новое значение"
           aria-label={'Добавить: ' + title}
           onChange={(e) => setNewName(e.target.value)}
         />
-        <button type="submit" className="btn-accent">Добавить</button>
+        <SettingsAddButton type="submit">Добавить</SettingsAddButton>
       </form>
       {addError && <div className="crm-field-error" role="alert">{addError}</div>}
       <ul className="dir-list">
@@ -146,9 +147,9 @@ export const DirectoryEditor: React.FC<DirectoryEditorProps> = ({
               {isEdit ? (
                 <>
                   {withColor && (
-                    <input type="color" value={editColor} onChange={(e) => setEditColor(e.target.value)} aria-label="Цвет" />
+                    <SettingsInput type="color" value={editColor} onChange={(e) => setEditColor(e.target.value)} aria-label="Цвет" />
                   )}
-                  <input
+                  <SettingsInput
                     type="text"
                     value={editName}
                     aria-label="Новое название"
@@ -174,8 +175,8 @@ export const DirectoryEditor: React.FC<DirectoryEditorProps> = ({
                   <span className="dir-name">{item.name}</span>
                   {countFor && <span className="dir-count">{countText ? countText(used) : used}</span>}
                   <span className="dir-actions">
-                    <button type="button" className="icon-action-btn" aria-label={'Выше: ' + item.name} disabled={index === 0} onClick={() => onMove(item.id, -1)}>↑</button>
-                    <button type="button" className="icon-action-btn" aria-label={'Ниже: ' + item.name} disabled={index === items.length - 1} onClick={() => onMove(item.id, 1)}>↓</button>
+                    <SettingsIconButton icon="up" label={'Выше: ' + item.name} disabled={index === 0} onClick={() => onMove(item.id, -1)} />
+                    <SettingsIconButton icon="down" label={'Ниже: ' + item.name} disabled={index === items.length - 1} onClick={() => onMove(item.id, 1)} />
                     <button
                       type="button"
                       className="btn-outline"
@@ -188,7 +189,7 @@ export const DirectoryEditor: React.FC<DirectoryEditorProps> = ({
                     >
                       Изменить
                     </button>
-                    <button type="button" className="icon-action-btn danger" aria-label={'Удалить: ' + item.name} onClick={() => void remove(item)}>✕</button>
+                    <SettingsIconButton icon="delete" label={'Удалить: ' + item.name} onClick={() => void remove(item)} />
                   </span>
                 </>
               )}

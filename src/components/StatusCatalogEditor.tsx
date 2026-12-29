@@ -1,3 +1,4 @@
+import { SettingsAddButton, SettingsIconButton, SettingsInput } from './SettingsControls';
 import React, { useMemo, useState } from 'react';
 import { useSettingsInlineEdit } from './settingsDraftContext';
 import { ConfirmDialog, useConfirm } from './ConfirmDialog';
@@ -141,23 +142,23 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
       </div>
 
       <form className="settings-inline-form status-catalog-add" onSubmit={submitAdd}>
-        <input
+        <SettingsInput
           type="color"
           className="color-picker-input"
           value={newColor}
           onChange={(e) => setNewColor(e.target.value)}
           aria-label="Цвет нового статуса"
         />
-        <input data-field="statusNew"
+        <SettingsInput data-field="statusNew"
           type="text"
           placeholder="Название нового статуса..."
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
           aria-label="Название нового статуса"
         />
-        <button type="submit" className="btn-accent" disabled={Boolean(validateStatusLabel(statuses, newLabel))}>
-          + Добавить статус
-        </button>
+        <SettingsAddButton type="submit" disabled={Boolean(validateStatusLabel(statuses, newLabel))}>
+          Добавить статус
+        </SettingsAddButton>
       </form>
 {(addError || (newLabel.length > 0 && validateStatusLabel(statuses, newLabel))) && <p className="crm-field-error" role="alert">{addError || validateStatusLabel(statuses, newLabel)}</p>}
 
@@ -170,14 +171,14 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
             <div key={s.id} className="settings-list-row status-catalog-row">
               {editingId === s.id ? (
                 <div className="settings-edit-inline status-catalog-edit">
-                  <input
+                  <SettingsInput
                     type="color"
                     className="color-picker-input"
                     value={editColor}
                     onChange={(e) => setEditColor(e.target.value)}
                     aria-label="Цвет статуса"
                   />
-                  <input data-field="statusEdit"
+                  <SettingsInput data-field="statusEdit"
                     type="text"
                     value={editLabel}
                     onChange={(e) => setEditLabel(e.target.value)}
@@ -200,41 +201,10 @@ export const StatusCatalogEditor: React.FC<StatusCatalogEditorProps> = ({
                     <span className="status-catalog-count">{countText(count)}</span>
                   </div>
                   <div className="settings-row-actions status-catalog-actions">
-                    <button
-                      type="button"
-                      className="icon-action-btn"
-                      aria-label={'Поднять статус «' + s.label + '»'}
-                      disabled={idx === 0}
-                      onClick={() => onReorder(moveStatus(statuses, s.id, -1))}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-action-btn"
-                      aria-label={'Опустить статус «' + s.label + '»'}
-                      disabled={idx === statuses.length - 1}
-                      onClick={() => onReorder(moveStatus(statuses, s.id, 1))}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-action-btn"
-                      aria-label={'Переименовать статус «' + s.label + '»'}
-                      onClick={() => startEdit(s)}
-                    >
-                      ✎
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-action-btn danger"
-                      aria-label={'Удалить статус «' + s.label + '»'}
-                      title={blocked ?? 'Удалить статус'}
-                      onClick={() => openDelete(s.id)}
-                    >
-                      ✕
-                    </button>
+                    <SettingsIconButton icon="up" label={'Поднять статус «' + s.label + '»'} disabled={idx === 0} onClick={() => onReorder(moveStatus(statuses, s.id, -1))} />
+                    <SettingsIconButton icon="down" label={'Опустить статус «' + s.label + '»'} disabled={idx === statuses.length - 1} onClick={() => onReorder(moveStatus(statuses, s.id, 1))} />
+                    <SettingsIconButton icon="edit" label={'Переименовать статус «' + s.label + '»'} onClick={() => startEdit(s)} />
+                    <SettingsIconButton icon="delete" label={'Удалить статус «' + s.label + '»'} title={blocked ?? 'Удалить статус'} onClick={() => openDelete(s.id)} />
                   </div>
                 </>
               )}
