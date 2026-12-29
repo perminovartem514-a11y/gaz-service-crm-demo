@@ -6688,3 +6688,20 @@ button[disabled]:is(.btn-primary, .btn-success, .wo-footer-save-btn, .btn-accent
   outline-offset: 1px;
 }
 .mobile-drawer .modal-close { min-width: 40px; }
+
+@media screen and (min-width: 769px) {
+  .app-shell { --app-header-height: 48px; }
+  .topbar { height: var(--app-header-height); }
+  .sidebar {
+    position: sticky;
+    top: var(--app-header-height);
+    align-self: flex-start;
+    height: calc(100vh - var(--app-header-height));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: thin;
+    z-index: 30;
+  }
+  .sidebar-item { flex-shrink: 0; }
+}
